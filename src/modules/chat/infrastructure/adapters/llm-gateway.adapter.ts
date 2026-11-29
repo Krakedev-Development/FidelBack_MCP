@@ -1209,4 +1209,133 @@ Devuelve ÚNICAMENTE un JSON válido:
     }
     return generated;
   }
+
+  /**
+   * Descarga una nota de voz desde `audioUrl` y la transcribe a español con OpenAI
+   * (`gpt-4o-mini-transcribe` / `whisper-1`) o failover a Gemini multimodal.
+   */
+  async transcribeAudioFromUrl(
+    audioUrl: string,
+    mimeTypeHint?: string,
+    apiKeyOverride?: string,
+  ): Promise<string | null> {
+    if (!/^https?:\/\//i.test(audioUrl)) {
+      this.logger.warn(`audioUrl inválida para transcripción: ${audioUrl}`);
+      return null;
+    }
+
+    let buffer: Buffer;
+    let detectedContentType = '';
+    try {
+      const mediaRes = await fetch(audioUrl, { signal: AbortSignal.timeout(12_000) });
+      if (!mediaRes.ok) {
+        this.logger.warn(`No se pudo descargar audio HTTP ${mediaRes.status}`);
+        return null;
+      }
+      detectedContentType = mediaRes.headers.get('content-type') || '';
+      buffer = Buffer.from(await mediaRes.arrayBuffer());
+    } catch (err) {
+      this.logger.warn(`Error descargando audio para transcribir: ${(err as Error).message}`);
+      return null;
+    }
+
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      this.logger.warn(`Tamaño de audio inválido (${buffer.length} bytes)`);
+      return null;
+    }
+
+    const cleanMime = (mimeTypeHint || detectedContentType || 'audio/ogg')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const ext = cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+      ? 'mp3'
+      : cleanMime.includes('mp4') || cleanMime.includes('m4a') || cleanMime.includes('aac')
+        ? 'm4a'
+        : cleanMime.includes('wav')
+          ? 'wav'
+          : cleanMime.includes('webm')
+            ? 'webm'
+            : 'ogg';
+
+    if (this.hasProviderKey('openai') || apiKeyOverride?.startsWith('sk-')) {
+      try {
+        const openAiKey = this.resolveApiKey(
+          'openai',
+          apiKeyOverride?.startsWith('sk-') ? apiKeyOverride : undefined,
+        );
+
+        for (const model of ['gpt-4o-mini-transcribe', 'whisper-1']) {
+          const form = new FormData();
+          form.append('file', new Blob([new Uint8Array(buffer)], { type: cleanMime }), `audio.${ext}`);
+          form.append('model', model);
+          form.append('language', 'es');
+
+          const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${openAiKey}` },
+            body: form,
+            signal: AbortSignal.timeout(20_000),
+          });
+
+          if (res.ok) {
+            const data = (await res.json()) as { text?: string };
+            const text = data.text?.trim() || '';
+            if (text) return text;
+            return null;
+          }
+
+          if (res.status !== 400 && res.status !== 404) {
+            this.logger.warn(`OpenAI STT (${model}) HTTP ${res.status}`);
+            break;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Error en OpenAI STT: ${(err as Error).message}`);
+      }
+    }
+
+    if (this.hasProviderKey('gemini')) {
+      try {
+        const geminiKey = this.resolveApiKey('gemini');
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.getDefaultModel('gemini').replace(/^models\//, '')}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: 'Transcribe exactamente este audio en español. Devuelve únicamente el texto transcrito, sin comentarios adicionales.',
+                  },
+                  {
+                    inlineData: {
+                      mimeType: cleanMime,
+                      data: buffer.toString('base64'),
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0, maxOutputTokens: 500 },
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+          return text || null;
+        }
+      } catch (err) {
+        this.logger.warn(`Error en Gemini STT fallback: ${(err as Error).message}`);
+      }
+    }
+
+    return null;
+  }
 }
