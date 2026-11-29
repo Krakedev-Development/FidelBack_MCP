@@ -1,0 +1,246 @@
+import { ConfigService } from '@nestjs/config';
+import { EnvironmentVariables } from '../../../../context/config/app.config';
+import { LlmTurnInput, LlmTurnOutput } from '../../domain/interfaces/llm-gateway.port';
+import { LlmGatewayAdapter } from '../../infrastructure/adapters/llm-gateway.adapter';
+import { ProcessInboundMessageUseCase } from './process-inbound-message.use-case';
+
+describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rules', () => {
+  const createDeps = () => {
+    const prisma = {
+      conversation: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({ id: 'conv-1' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      message: {
+        create: jest.fn().mockResolvedValue({}),
+      },
+      conversationAnalytics: {
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+    };
+
+    const crmService = {
+      resolveTenantSlug: jest.fn().mockResolvedValue('clearminds'),
+      getTenantConfig: jest.fn().mockResolvedValue({
+        tenant: {
+          id: 'tenant-1',
+          slug: 'clearminds',
+          name: 'Clear Minds',
+          agentName: 'Fidel',
+          agentRole: 'Asesor Comercial',
+          tone: 'cercano',
+          globalRules: 'Reglas base',
+          summaryInterval: 99,
+        },
+        productLines: [],
+      }),
+      getActiveTrainingRulesBlock: jest.fn().mockResolvedValue(''),
+    };
+
+    const mcpRegistry = {
+      executeTool: jest.fn().mockResolvedValue({ toolName: 'registrar_lead_crm', ok: true }),
+    };
+
+    const capturedInputs: LlmTurnInput[] = [];
+    const llmGateway = {
+      generateCommercialTurn: jest.fn(async (input: LlmTurnInput): Promise<LlmTurnOutput> => {
+        capturedInputs.push(input);
+        return {
+          replyText: '¡Hola! Soy Fidel de Clear Minds. ¿En qué área te puedo ayudar hoy? 😊',
+          detectedProductKey: 'krakedev_academy',
+          intentLevel: 'BAJO',
+          intentJustification: 'Saludo inicial',
+          extractedFields: [],
+          nextAction: 'Identificar interés',
+          handoffCategory: null,
+          mcpToolCalls: [],
+          inputTokens: 10,
+          outputTokens: 10,
+          latencyMs: 5,
+        };
+      }),
+      analyzeAdImage: jest.fn().mockResolvedValue(null),
+      generateSummary: jest.fn().mockResolvedValue(''),
+    };
+
+    const openAiRag = {
+      getActiveVectorStoreInfo: jest.fn().mockResolvedValue({
+        vectorStoreId: 'vs_test_123',
+        readyDocumentsCount: 4,
+      }),
+    };
+
+    const useCase = new ProcessInboundMessageUseCase(
+      prisma as never,
+      crmService as never,
+      mcpRegistry as never,
+      llmGateway as never,
+      openAiRag as never,
+    );
+
+    return { useCase, capturedInputs };
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('flags bare greeting "Ola" with no context as first interaction and pure greeting without locking product or calling RAG', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    const result = await useCase.execute({
+      sessionId: 'sess-ola-1',
+      message: 'Ola',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs).toHaveLength(1);
+    expect(capturedInputs[0].isFirstInteraction).toBe(true);
+    expect(capturedInputs[0].hoursSinceLastMessage).toBeNull();
+    expect(capturedInputs[0].isPureGreetingWithoutContext).toBe(true);
+    expect(capturedInputs[0].useRagFirst).toBe(false);
+    expect(capturedInputs[0].vectorStoreId).toBeNull();
+    expect(result.detectedProductKey).toBeNull();
+    expect(useCase.getSessionState('sess-ola-1').activeProductKey).toBeNull();
+  });
+
+  it('keeps RAG enabled and marks first interaction on first message with product query', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    const result = await useCase.execute({
+      sessionId: 'sess-aws-1',
+      message: '¡Hola! deseo información sobre AWS Solutions Architect y el descuento.',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs).toHaveLength(1);
+    expect(capturedInputs[0].isFirstInteraction).toBe(true);
+    expect(capturedInputs[0].isPureGreetingWithoutContext).toBe(false);
+    expect(capturedInputs[0].useRagFirst).toBe(true);
+    expect(capturedInputs[0].vectorStoreId).toBe('vs_test_123');
+    expect(result.detectedProductKey).toBe('krakedev_academy');
+  });
+
+  it('computes active conversation (< 6h) vs idle resumption (>= 6h) from previous message timestamp', async () => {
+    const { useCase, capturedInputs } = createDeps();
+    const session = useCase.getOrCreateMemorySession('sess-time-1', 'aws_certifications', 'clearminds');
+
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    session.history.push({ role: 'assistant', content: 'Mensaje previo', createdAt: twoHoursAgo });
+
+    await useCase.execute({
+      sessionId: 'sess-time-1',
+      message: 'Cuál es el horario?',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs[0].isFirstInteraction).toBe(false);
+    expect(capturedInputs[0].hoursSinceLastMessage).toBeLessThan(6);
+
+    const sevenHoursAgo = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+    const state = useCase.getSessionState('sess-time-1');
+    state.history[state.history.length - 1].createdAt = sevenHoursAgo;
+
+    await useCase.execute({
+      sessionId: 'sess-time-1',
+      message: 'Hola de nuevo, aún hay cupos?',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs[1].isFirstInteraction).toBe(false);
+    expect(capturedInputs[1].hoursSinceLastMessage).toBeGreaterThanOrEqual(6);
+  });
+
+  it('injects first-contact, 6h-resumption, active-conversation, and pure-greeting guard instructions into LlmGatewayAdapter prompt', async () => {
+    const sentSystemPrompts: string[] = [];
+    jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      sentSystemPrompts.push(body.messages?.[0]?.content || '');
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  respuesta_chat: 'Hola',
+                  linea_detectada: 'krakedev_academy',
+                  intencion: 'BAJO',
+                  extraccion: [],
+                  siguiente_accion: 'Preguntar',
+                  fuera_de_alcance: false,
+                  motivo_escalamiento: null,
+                  mcp_tool_calls: [],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        }),
+      } as unknown as Response;
+    });
+
+    const configService = {
+      get: jest.fn((key: string) => (key === 'OPENAI_API_KEY' ? 'test-key' : '')),
+    } as unknown as ConfigService<EnvironmentVariables, true>;
+
+    const adapter = new LlmGatewayAdapter(configService);
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: null,
+      requiredFields: [],
+      incrementalSummary: '',
+      isFirstInteraction: true,
+      hoursSinceLastMessage: null,
+      isPureGreetingWithoutContext: true,
+      recentHistory: [],
+      userMessage: 'Ola',
+    });
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: 'aws_certifications',
+      requiredFields: ['programa_aws'],
+      incrementalSummary: '',
+      isFirstInteraction: false,
+      hoursSinceLastMessage: 7.5,
+      isPureGreetingWithoutContext: false,
+      recentHistory: [],
+      userMessage: 'Hola, sigo interesado',
+    });
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: 'aws_certifications',
+      requiredFields: ['programa_aws'],
+      incrementalSummary: '',
+      isFirstInteraction: false,
+      hoursSinceLastMessage: 0.5,
+      isPureGreetingWithoutContext: false,
+      recentHistory: [],
+      userMessage: 'Cuánto dura?',
+    });
+
+    expect(sentSystemPrompts[0]).toContain('PRIMER CONTACTO DEL CLIENTE');
+    expect(sentSystemPrompts[0]).toContain('SALUDO INICIAL SIN CONTEXTO DE PRODUCTO NI ANUNCIO');
+    expect(sentSystemPrompts[0]).toContain('PROHIBIDO asumir KrakeDev, AWS');
+
+    expect(sentSystemPrompts[1]).toContain('REANUDACIÓN TRAS 7 HORAS SIN HABLAR');
+    expect(sentSystemPrompts[2]).toContain('CONVERSACIÓN ACTIVA (< 6 HORAS)');
+  });
+});

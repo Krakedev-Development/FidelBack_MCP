@@ -166,6 +166,36 @@ export class ProcessInboundMessageUseCase {
     return hour >= 8 && hour < 17;
   }
 
+  private isPureGreetingMessage(message: string): boolean {
+    const normalized = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized) {
+      return true;
+    }
+
+    const commercialKeywords =
+      /\b(aws|krake\w*|cloud|architect|practitioner|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|black\s*friday|matricula\w*|modulo\w*|horario\w*|temario\w*|inscrib\w*|pagar|pago|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
+
+    if (commercialKeywords.test(normalized)) {
+      return false;
+    }
+
+    const words = normalized.split(' ');
+    if (words.length > 6) {
+      return false;
+    }
+
+    return /^(h?ola|buenas(\s+(tardes|noches|dias))?|buen\s+dia|saludos|hey|hi|hello|que\s+tal|como\s+estas|disculpa|una\s+consulta|info|informacion)(\s+(amigo|amiga|fidel|equipo|por\s+favor|porfa|bro|estimad[oa]|como\s+estas|que\s+tal|todo\s+bien))*$/.test(
+      normalized,
+    );
+  }
+
   private isDirectEnrollmentOrPaymentIntent(message: string): boolean {
     const norm = message
       .normalize('NFD')
@@ -303,6 +333,16 @@ export class ProcessInboundMessageUseCase {
     if (params.broadcastContext?.trim()) {
       session.broadcastContext = params.broadcastContext.trim();
     }
+
+    const previousMessages = session.history;
+    const isFirstInteraction = previousMessages.length === 0;
+    const lastPrevMsg =
+      previousMessages.length > 0
+        ? previousMessages[previousMessages.length - 1]
+        : null;
+    const hoursSinceLastMessage = lastPrevMsg
+      ? (Date.now() - new Date(lastPrevMsg.createdAt).getTime()) / (1000 * 60 * 60)
+      : null;
 
     const incomingRole = params.senderRole || 'user';
     session.history.push({
@@ -453,6 +493,16 @@ export class ProcessInboundMessageUseCase {
       };
     }
 
+    const hasPriorCommercialContext = Boolean(
+      session.activeProductKey ||
+        session.adSummary ||
+        session.broadcastContext ||
+        params.broadcastContext?.trim(),
+    );
+    const isPureGreetingWithoutContext =
+      !hasPriorCommercialContext && this.isPureGreetingMessage(params.message);
+    const effectiveUseRagFirst = useRagFirst && !isPureGreetingWithoutContext;
+
     const llmOutput = await this.llmGateway.generateCommercialTurn({
       provider: params.provider,
       model: params.model,
@@ -463,29 +513,39 @@ export class ProcessInboundMessageUseCase {
       incrementalSummary: session.incrementalSummary,
       adSummary: session.adSummary,
       broadcastContext: params.broadcastContext?.trim() || session.broadcastContext,
-      vectorStoreId: useRagFirst ? ragInfo.vectorStoreId : null,
-      useRagFirst,
+      vectorStoreId: effectiveUseRagFirst ? ragInfo.vectorStoreId : null,
+      useRagFirst: effectiveUseRagFirst,
+      isFirstInteraction,
+      hoursSinceLastMessage,
+      isPureGreetingWithoutContext,
       recentHistory,
       userMessage: params.message,
     });
 
     const previousProductKey = session.activeProductKey;
     const productSwitched =
-      previousProductKey !== null && llmOutput.detectedProductKey !== previousProductKey;
-    session.activeProductKey = llmOutput.detectedProductKey;
-    if (llmOutput.extractedFields.length > 0) {
-      session.extractedFields = llmOutput.extractedFields;
-    } else if (llmOutput.detectedProductKey) {
-      const detectedResource = CLEARMINDS_MCP_RESOURCES.find(
-        (r: McpResourceDefinition) => r.productKey === llmOutput.detectedProductKey,
-      );
-      session.extractedFields = detectedResource
-        ? detectedResource.requiredFields.map((key: string) => ({
-            key,
-            value: 'Pendiente',
-            status: 'missing' as const,
-          }))
-        : [];
+      !isPureGreetingWithoutContext &&
+      previousProductKey !== null &&
+      llmOutput.detectedProductKey !== previousProductKey;
+    if (isPureGreetingWithoutContext) {
+      session.activeProductKey = null;
+      session.extractedFields = [];
+    } else {
+      session.activeProductKey = llmOutput.detectedProductKey;
+      if (llmOutput.extractedFields.length > 0) {
+        session.extractedFields = llmOutput.extractedFields;
+      } else if (llmOutput.detectedProductKey) {
+        const detectedResource = CLEARMINDS_MCP_RESOURCES.find(
+          (r: McpResourceDefinition) => r.productKey === llmOutput.detectedProductKey,
+        );
+        session.extractedFields = detectedResource
+          ? detectedResource.requiredFields.map((key: string) => ({
+              key,
+              value: 'Pendiente',
+              status: 'missing' as const,
+            }))
+          : [];
+      }
     }
 
     const mcpExecutions: McpToolExecutionResult[] = [];

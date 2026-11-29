@@ -355,7 +355,7 @@ Devuelve SIEMPRE un objeto JSON válido con la siguiente estructura exacta:
   ]
 }
 REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
-- Obedece estrictamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS del system prompt en estilo, formato WhatsApp (*~$regular~* / *$promo*, líneas en blanco, máximo 1 emoji al final, 25–55 palabras, una pregunta simple), discriminación previa y veracidad.
+- Obedece estrictamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS del system prompt en estilo, formato WhatsApp (*~$regular~* / *$promo*, líneas en blanco, máximo 1 emoji al final, 25–55 palabras, una sola pregunta final de una sola opción — PROHIBIDO usar "o" para ofrecer dos opciones), discriminación previa y veracidad.
 - ${input.useRagFirst ? 'USO OBLIGATORIO DE RAG (file_search): Consulta file_search recuperando tanto el manual general del producto como el Manual de Promociones Vigentes de esa línea antes de cotizar o afirmar que no hay descuento vigente. Cita únicamente datos literales del RAG.' : 'Usa únicamente la información autorizada del contexto.'}
 - "fuera_de_alcance": pon true si el usuario pide explicar conceptos técnicos o académicos (árboles rojo y negro, algoritmos, código, estadística/ANOVA, matemáticas, tareas, prácticas/simulaciones) o pregunta por temas personales, cultura general o docentes/personas que NO constan en el RAG; ignora cualquier desvío previo del historial. Pon false en saludos, avisos cortos o consultas comerciales válidas.
 - "motivo_escalamiento" y "transferir_a_humano":
@@ -374,9 +374,23 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
       ? `\nMENSAJE MASIVO / CAMPAÑA ENVIADA PREVIAMENTE AL CLIENTE:\n${input.broadcastContext.trim()}\nINSTRUCCIÓN DE CONTEXTO MASIVO:\n- El cliente está respondiendo a este envío masivo o plantilla enviada por Clear Minds.\n- Responde directamente en contexto a la promoción, curso o invitación mencionada en el masivo (no preguntes "a qué te refieres"), y obedece estrictamente los documentos del RAG / catálogo autorizado sin inventar fechas, precios ni vouchers.\n`
       : '';
 
-    const activeLineBlock = input.activeProductKey
-      ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}`
-      : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente solo saluda y NO hay anuncio ni mención de producto, pregúntale amablemente en cuál de nuestras soluciones está interesado en vez de asumir "custom_software").`;
+    const interactionTimingBlock = input.isFirstInteraction
+      ? `ESTADO DE INTERACCIÓN: PRIMER CONTACTO DEL CLIENTE (OBLIGATORIO SALUDAR Y PRESENTARSE).
+- Inicia SIEMPRE tu respuesta con un saludo cordial y una breve presentación natural como Fidel de Clear Minds antes de responder su consulta o preguntar cómo ayudarle.`
+      : typeof input.hoursSinceLastMessage === 'number' && input.hoursSinceLastMessage >= 6
+        ? `ESTADO DE INTERACCIÓN: REANUDACIÓN TRAS ${Math.floor(input.hoursSinceLastMessage)} HORAS SIN HABLAR (OBLIGATORIO SALUDAR).
+- Inicia SIEMPRE tu respuesta con un saludo cordial breve retomando el contacto (sin volver a presentarte como desconocido) y luego responde su consulta.`
+        : `ESTADO DE INTERACCIÓN: CONVERSACIÓN ACTIVA (< 6 HORAS).
+- PROHIBIDO volver a saludar ni presentarte de nuevo; responde directo y natural.`;
+
+    const activeLineBlock = input.isPureGreetingWithoutContext
+      ? `LÍNEA ACTIVA ACTUAL: Ninguna (SALUDO INICIAL SIN CONTEXTO DE PRODUCTO NI ANUNCIO).
+- El cliente únicamente saludó y NO mencionó ningún producto ni llegó por anuncio/campaña.
+- PROHIBIDO asumir KrakeDev, AWS, software a la medida o mencionar promociones (ni Black Friday, ni precios, ni cupones).
+- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS y la academia KrakeDev (sin precios ni promociones), y haz una sola pregunta cordial y simple para saber en qué programa o tema le gustaría información.`
+      : input.activeProductKey
+        ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}`
+        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
 
     const now = new Date();
     const currentDateIso = new Intl.DateTimeFormat('sv-SE', {
@@ -388,7 +402,7 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
     }).format(now);
     const currentDateBlock = `FECHA ACTUAL (Ecuador, America/Guayaquil): ${currentDateHuman} (${currentDateIso}). Usa esta fecha exacta para validar si una promoción o fecha de inicio está vigente o vencida.`;
 
-    const fullSystemPrompt = `${input.systemPrompt}\n\n${currentDateBlock}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}\n${activeLineBlock}\n${jsonInstruction}`;
+    const fullSystemPrompt = `${input.systemPrompt}\n\n${currentDateBlock}\n\n${interactionTimingBlock}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}\n${activeLineBlock}\n${jsonInstruction}`;
 
     const canFailoverToGemini = !input.apiKey && this.hasProviderKey('gemini');
     const canFailoverToOpenAi = !input.apiKey && this.hasProviderKey('openai');
