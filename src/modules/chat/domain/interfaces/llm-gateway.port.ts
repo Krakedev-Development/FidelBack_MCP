@@ -40,6 +40,9 @@ export interface LlmTurnInput {
   broadcastContext?: string;
   vectorStoreId?: string | null;
   useRagFirst?: boolean;
+  isFirstInteraction?: boolean;
+  hoursSinceLastMessage?: number | null;
+  isPureGreetingWithoutContext?: boolean;
   recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
   userMessage: string;
 }
