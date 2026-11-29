@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  ValidateIf,
+} from 'class-validator';
 import { AdContextInput, ProductLineKey } from '../../domain/interfaces/llm-gateway.port';
 
 export class SendMessageDto {
@@ -8,12 +17,29 @@ export class SendMessageDto {
   @IsNotEmpty()
   sessionId!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Hola, estoy interesado en las certificaciones de AWS. ¿Qué precios tienen?',
   })
+  @ValidateIf((o: SendMessageDto) => !o.audioUrl)
   @IsString()
   @IsNotEmpty()
-  message!: string;
+  message?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://example.supabase.co/storage/v1/object/public/chat-media/audio.ogg',
+    description: 'URL pública de nota de voz/audio de WhatsApp para transcribir antes de responder.',
+  })
+  @IsString()
+  @IsOptional()
+  audioUrl?: string;
+
+  @ApiPropertyOptional({
+    example: 'audio/ogg; codecs=opus',
+    description: 'Tipo MIME del archivo de audio adjunto.',
+  })
+  @IsString()
+  @IsOptional()
+  audioMimeType?: string;
 
   @ApiPropertyOptional({
     example: 'clearminds',
