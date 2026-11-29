@@ -262,7 +262,9 @@ export class ProcessInboundMessageUseCase {
 
   async execute(params: {
     sessionId: string;
-    message: string;
+    message?: string;
+    audioUrl?: string;
+    audioMimeType?: string;
     provider: 'gemini' | 'openai';
     model: string;
     apiKey?: string;
@@ -304,10 +306,39 @@ export class ProcessInboundMessageUseCase {
       session.broadcastContext = params.broadcastContext.trim();
     }
 
+    let effectiveMessage = (params.message || '').trim();
+    let transcribedText: string | null = null;
+    if (!effectiveMessage && params.audioUrl?.trim()) {
+      transcribedText = await this.llmGateway.transcribeAudioFromUrl(
+        params.audioUrl.trim(),
+        params.audioMimeType,
+        params.apiKey,
+      );
+      if (transcribedText?.trim()) {
+        effectiveMessage = transcribedText.trim();
+      } else {
+        return {
+          sessionId: session.sessionId,
+          tenantSlug: resolvedTenantSlug,
+          tenantName: resolvedTenantSlug,
+          status: session.status,
+          transcribedText: null,
+          replyText:
+            'No pude escuchar bien tu nota de voz.\n\n¿Me podrías escribir tu consulta o enviarla de nuevo? 😊',
+          detectedProductKey: session.activeProductKey,
+          intentLevel: 'BAJO',
+          extractedFields: session.extractedFields,
+          handoffRequested: false,
+          handoffCategory: null,
+          mcpExecutions: [],
+        };
+      }
+    }
+
     const incomingRole = params.senderRole || 'user';
     session.history.push({
       role: incomingRole,
-      content: params.message,
+      content: effectiveMessage,
       createdAt: new Date().toISOString(),
     });
     session.messagesCount += 1;
@@ -397,7 +428,7 @@ export class ProcessInboundMessageUseCase {
         systemPrompt,
         vectorStoreId: useRagFirst ? ragInfo.vectorStoreId : null,
         recentHistory,
-        userMessage: params.message,
+        userMessage: effectiveMessage,
       });
 
       let savedRule: Record<string, unknown> | null = null;
@@ -406,7 +437,7 @@ export class ProcessInboundMessageUseCase {
           const created = await this.crmService.createTrainingRule(resolvedTenantSlug, {
             instruction: trainingOut.learnedRule.instruction,
             category: trainingOut.learnedRule.category,
-            sourceFeedback: params.message,
+            sourceFeedback: effectiveMessage,
             createdByName: params.trainerName || 'Entrenador',
           });
           savedRule = created.rule as unknown as Record<string, unknown>;
@@ -426,7 +457,7 @@ export class ProcessInboundMessageUseCase {
         tenantId: tenantConfig.tenant.id,
         productKey: session.activeProductKey,
         controlState: session.status,
-        userMessage: params.message,
+        userMessage: effectiveMessage,
         aiReply: trainingOut.reply,
         intentLevel: 'MEDIO',
         nextAction: 'Continuar roleplay / entrenamiento',
@@ -466,7 +497,7 @@ export class ProcessInboundMessageUseCase {
       vectorStoreId: useRagFirst ? ragInfo.vectorStoreId : null,
       useRagFirst,
       recentHistory,
-      userMessage: params.message,
+      userMessage: effectiveMessage,
     });
 
     const previousProductKey = session.activeProductKey;
@@ -494,7 +525,7 @@ export class ProcessInboundMessageUseCase {
     const alreadyHasHandoff = llmOutput.mcpToolCalls.some(
       (t) => t.toolName === 'transferir_a_humano',
     );
-    if (this.isDirectEnrollmentOrPaymentIntent(params.message) && !alreadyHasHandoff) {
+    if (this.isDirectEnrollmentOrPaymentIntent(effectiveMessage) && !alreadyHasHandoff) {
       llmOutput.mcpToolCalls.push({
         toolName: 'transferir_a_humano',
         arguments: { reason: 'direct_enrollment_intent' },
@@ -557,7 +588,7 @@ export class ProcessInboundMessageUseCase {
       tenantId: tenantConfig.tenant.id,
       productKey: session.activeProductKey,
       controlState: session.status,
-      userMessage: params.message,
+      userMessage: effectiveMessage,
       aiReply: llmOutput.replyText,
       intentLevel: llmOutput.intentLevel,
       nextAction: llmOutput.nextAction,
@@ -583,6 +614,7 @@ export class ProcessInboundMessageUseCase {
       tenantSlug: resolvedTenantSlug,
       tenantName: tenantConfig.tenant.name,
       status: session.status,
+      ...(transcribedText ? { transcribedText } : {}),
       replyText: llmOutput.replyText,
       detectedProductKey: session.activeProductKey,
       previousProductKey,
