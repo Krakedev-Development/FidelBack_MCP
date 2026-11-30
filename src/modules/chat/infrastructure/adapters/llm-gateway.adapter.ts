@@ -362,6 +362,9 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
   - Molestia, soporte post-venta o avance de desarrollo -> incluye "transferir_a_humano" y "motivo_escalamiento": "SUPPORT_OR_FRICTION".
   - Petición de asesor humano, cita/reunión o intención directa de inscribirse/pagar ("ya quiero inscribirme", "quiero matricularme", "quiero pagar") -> NO repitas precios ni preguntes si desea que lo conectes; incluye "transferir_a_humano", pon "motivo_escalamiento": "SALES_REQUEST" y pon en "respuesta_chat": "¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝".
 - Si el cliente cambia de producto, actualiza "linea_detectada" y "extraccion" con los campos de ese producto.
+- ANTI-REPETICIÓN Y AVANCE REAL:
+  - Antes de redactar "respuesta_chat", revisa tus últimos mensajes en el historial reciente y PROHIBIDO repetir o parafrasear datos ya entregados (horarios, tutorías, modalidad, campus o precios ya informados).
+  - Al elegir la pregunta final, PROHIBIDO preguntar por un subtema casi idéntico al que acabas de explicar (ej. si explicaste horarios o tutorías, no preguntes por "acompañamiento en tutorías" ni "soporte en tutorías"); abre un eje distinto (ej. temario, inversión/promoción, fecha de inicio o qué otra duda tiene).
 `;
 
     const adBlock = input.adSummary
@@ -402,7 +405,11 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
     }).format(now);
     const currentDateBlock = `FECHA ACTUAL (Ecuador, America/Guayaquil): ${currentDateHuman} (${currentDateIso}). Usa esta fecha exacta para validar si una promoción o fecha de inicio está vigente o vencida.`;
 
-    const fullSystemPrompt = `${input.systemPrompt}\n\n${currentDateBlock}\n\n${interactionTimingBlock}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}\n${activeLineBlock}\n${jsonInstruction}`;
+    const confirmationContinuityBlock = input.pendingQuestionAnswered
+      ? `\nCONTINUIDAD DE CONFIRMACIÓN CORTA:\n- El cliente respondió afirmativamente a tu pregunta anterior: "${input.pendingQuestionAnswered}".\n- Responde EXCLUSIVAMENTE con información NUEVA sobre ese punto concreto.\n- PROHIBIDO volver a repetir horarios, modalidad, campus o datos que ya explicaste en los mensajes previos.\n- Si el RAG no aporta detalles adicionales distintos a los ya entregados, indícalo en una sola oración breve y avanza a otro eje útil.\n`
+      : '';
+
+    const fullSystemPrompt = `${input.systemPrompt}\n\n${currentDateBlock}\n\n${interactionTimingBlock}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}${confirmationContinuityBlock}\n${activeLineBlock}\n${jsonInstruction}`;
 
     const canFailoverToGemini = !input.apiKey && this.hasProviderKey('gemini');
     const canFailoverToOpenAi = !input.apiKey && this.hasProviderKey('openai');

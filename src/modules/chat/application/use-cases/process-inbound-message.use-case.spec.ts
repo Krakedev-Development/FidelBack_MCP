@@ -242,5 +242,106 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
 
     expect(sentSystemPrompts[1]).toContain('REANUDACIÓN TRAS 7 HORAS SIN HABLAR');
     expect(sentSystemPrompts[2]).toContain('CONVERSACIÓN ACTIVA (< 6 HORAS)');
+    expect(sentSystemPrompts[0]).toContain('ANTI-REPETICIÓN Y AVANCE REAL');
+  });
+
+  it('treats misspelled and informal greetings without context as pure greetings without RAG', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    for (const [idx, greeting] of ['Holaa', 'Buens', 'q tal', 'wenas'].entries()) {
+      await useCase.execute({
+        sessionId: `sess-typo-${idx}`,
+        message: greeting,
+        provider: 'openai',
+        model: 'gpt-4.1-mini',
+      });
+    }
+
+    expect(capturedInputs).toHaveLength(4);
+    for (const input of capturedInputs) {
+      expect(input.isPureGreetingWithoutContext).toBe(true);
+      expect(input.useRagFirst).toBe(false);
+      expect(input.vectorStoreId).toBeNull();
+    }
+  });
+
+  it('extracts pendingQuestionAnswered on short affirmations and injects CONTINUIDAD DE CONFIRMACIÓN CORTA', async () => {
+    const { useCase, capturedInputs } = createDeps();
+    const session = useCase.getOrCreateMemorySession('sess-loop-1', 'krakedev_academy', 'clearminds');
+    const recentTime = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    session.history.push(
+      { role: 'user', content: 'Xfavor ayudame explicando horarios si', createdAt: recentTime },
+      {
+        role: 'assistant',
+        content:
+          'Las tutorías son de lunes a domingo de 10h00 a 22h00.\n\n¿Quieres que te explique cómo es el acompañamiento en las tutorías?',
+        createdAt: recentTime,
+      },
+    );
+
+    await useCase.execute({
+      sessionId: 'sess-loop-1',
+      message: 'Si xfavor',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs[0].pendingQuestionAnswered).toBe(
+      '¿Quieres que te explique cómo es el acompañamiento en las tutorías?',
+    );
+
+    const sentPrompts: string[] = [];
+    jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      sentPrompts.push(body.messages?.[0]?.content || '');
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  respuesta_chat: 'Tienes asesoría por chat y revisión al final de cada módulo.',
+                  linea_detectada: 'krakedev_academy',
+                  intencion: 'MEDIO',
+                  extraccion: [],
+                  siguiente_accion: 'Preguntar por otro eje',
+                  fuera_de_alcance: false,
+                  motivo_escalamiento: null,
+                  mcp_tool_calls: [],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        }),
+      } as unknown as Response;
+    });
+
+    const configService = {
+      get: jest.fn((key: string) => (key === 'OPENAI_API_KEY' ? 'test-key' : '')),
+    } as unknown as ConfigService<EnvironmentVariables, true>;
+
+    const adapter = new LlmGatewayAdapter(configService);
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: 'krakedev_academy',
+      requiredFields: ['nombre'],
+      incrementalSummary: '',
+      isFirstInteraction: false,
+      hoursSinceLastMessage: 0.03,
+      isPureGreetingWithoutContext: false,
+      pendingQuestionAnswered: capturedInputs[0].pendingQuestionAnswered,
+      recentHistory: [],
+      userMessage: 'Si xfavor',
+    });
+
+    expect(sentPrompts[0]).toContain('CONTINUIDAD DE CONFIRMACIÓN CORTA');
+    expect(sentPrompts[0]).toContain('¿Quieres que te explique cómo es el acompañamiento en las tutorías?');
+    expect(sentPrompts[0]).toContain('PROHIBIDO volver a repetir horarios');
   });
 });

@@ -43,6 +43,7 @@ export interface LlmTurnInput {
   isFirstInteraction?: boolean;
   hoursSinceLastMessage?: number | null;
   isPureGreetingWithoutContext?: boolean;
+  pendingQuestionAnswered?: string | null;
   recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
   userMessage: string;
 }
