@@ -67,10 +67,22 @@ export class SendMessageDto {
   apiKey?: string;
 
   @ApiPropertyOptional({
-    enum: ['custom_software', 'krakedev_academy', 'aws_certifications', 'ai_assistants_b2b'],
+    enum: [
+      'custom_software',
+      'krakedev_academy',
+      'aws_certifications',
+      'ai_assistants_b2b',
+      'diplomado_ia_docencia',
+    ],
     example: 'krakedev_academy',
   })
-  @IsIn(['custom_software', 'krakedev_academy', 'aws_certifications', 'ai_assistants_b2b'])
+  @IsIn([
+    'custom_software',
+    'krakedev_academy',
+    'aws_certifications',
+    'ai_assistants_b2b',
+    'diplomado_ia_docencia',
+  ])
   @IsOptional()
   activeProductKey?: ProductLineKey;
 

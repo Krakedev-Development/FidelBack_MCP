@@ -2,7 +2,8 @@ export type ProductLineKey =
   | 'custom_software'
   | 'krakedev_academy'
   | 'aws_certifications'
-  | 'ai_assistants_b2b';
+  | 'ai_assistants_b2b'
+  | 'diplomado_ia_docencia';
 
 export interface StructuredExtractionItem {
   key: string;
@@ -43,6 +44,7 @@ export interface LlmTurnInput {
   isFirstInteraction?: boolean;
   hoursSinceLastMessage?: number | null;
   isPureGreetingWithoutContext?: boolean;
+  pendingQuestionAnswered?: string | null;
   recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
   userMessage: string;
 }

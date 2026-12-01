@@ -132,6 +132,7 @@ export class ProcessInboundMessageUseCase {
         'krakedev_academy',
         'aws_certifications',
         'ai_assistants_b2b',
+        'diplomado_ia_docencia',
       ];
       if (
         !session.activeProductKey &&
@@ -172,6 +173,7 @@ export class ProcessInboundMessageUseCase {
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/(.)\1{2,}/g, '$1')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -180,7 +182,7 @@ export class ProcessInboundMessageUseCase {
     }
 
     const commercialKeywords =
-      /\b(aws|krake\w*|cloud|architect|practitioner|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|black\s*friday|matricula\w*|modulo\w*|horario\w*|temario\w*|inscrib\w*|pagar|pago|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
+      /\b(aws|krake\w*|cloud|architect|practitioner|diplomado\w*|docencia|docente\w*|profesor\w*|maestr\w*|movilis|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|navidad|naviden[oa]s?|matricula\w*|modulo\w*|horario\w*|temario\w*|syllabus|inscrib\w*|pagar|pago|reserva|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
 
     if (commercialKeywords.test(normalized)) {
       return false;
@@ -191,9 +193,43 @@ export class ProcessInboundMessageUseCase {
       return false;
     }
 
-    return /^(h?ola|buenas(\s+(tardes|noches|dias))?|buen\s+dia|saludos|hey|hi|hello|que\s+tal|como\s+estas|disculpa|una\s+consulta|info|informacion)(\s+(amigo|amiga|fidel|equipo|por\s+favor|porfa|bro|estimad[oa]|como\s+estas|que\s+tal|todo\s+bien))*$/.test(
+    return /^(h?ol+[ai]*|hl|buen[ao]?s?(\s+(tardes?|noches?|dias?))?|wenas|bnas|buen\s+dia|saludos(\s+cordiales)?|hey|hi|hello|q\s*tal|que\s+(tal|mas)|como\s+estas|disculpa|una\s+consulta|info|informacion)(\s+(amigo|amiga|fidel|equipo|por\s+favor|porfa|xfavor|xfa|bro|estimad[oa]|como\s+estas|que\s+tal|q\s*tal|todo\s+bien|buen\s+dia|buenas\s+tardes|buenas\s+noches))*$/.test(
       normalized,
     );
+  }
+
+  private isShortAffirmationMessage(message: string): boolean {
+    const normalized = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/(.)\1{2,}/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized || normalized.split(' ').length > 5) {
+      return false;
+    }
+
+    return /^(si+|claro|dale|ok+|okay|listo|perfecto|por\s+favor|porfa|xfavor|xfa|explicame|cuentame|dime|por\s+supuesto|de\s+acuerdo|me\s+interesa)(\s+(por\s+favor|porfa|xfavor|xfa|explicame|cuentame|dime|claro|gracias|si+))*$/.test(
+      normalized,
+    );
+  }
+
+  private extractLastAssistantQuestion(
+    history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ): string | null {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].role === 'assistant') {
+        const matches = history[i].content.match(/[^.!?\n]*\?/g);
+        if (matches && matches.length > 0) {
+          return matches[matches.length - 1].trim();
+        }
+        return null;
+      }
+    }
+    return null;
   }
 
   private isDirectEnrollmentOrPaymentIntent(message: string): boolean {
@@ -533,6 +569,10 @@ export class ProcessInboundMessageUseCase {
     const isPureGreetingWithoutContext =
       !hasPriorCommercialContext && this.isPureGreetingMessage(effectiveMessage);
     const effectiveUseRagFirst = useRagFirst && !isPureGreetingWithoutContext;
+    const pendingQuestionAnswered =
+      !isPureGreetingWithoutContext && this.isShortAffirmationMessage(effectiveMessage)
+        ? this.extractLastAssistantQuestion(recentHistory)
+        : null;
 
     const llmOutput = await this.llmGateway.generateCommercialTurn({
       provider: params.provider,
@@ -549,6 +589,7 @@ export class ProcessInboundMessageUseCase {
       isFirstInteraction,
       hoursSinceLastMessage,
       isPureGreetingWithoutContext,
+      pendingQuestionAnswered,
       recentHistory,
       userMessage: effectiveMessage,
     });
