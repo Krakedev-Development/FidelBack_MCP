@@ -132,6 +132,7 @@ export class ProcessInboundMessageUseCase {
         'krakedev_academy',
         'aws_certifications',
         'ai_assistants_b2b',
+        'diplomado_ia_docencia',
       ];
       if (
         !session.activeProductKey &&
@@ -181,7 +182,7 @@ export class ProcessInboundMessageUseCase {
     }
 
     const commercialKeywords =
-      /\b(aws|krake\w*|cloud|architect|practitioner|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|black\s*friday|matricula\w*|modulo\w*|horario\w*|temario\w*|inscrib\w*|pagar|pago|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
+      /\b(aws|krake\w*|cloud|architect|practitioner|diplomado\w*|docencia|docente\w*|profesor\w*|maestr\w*|movilis|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|navidad|naviden[oa]s?|matricula\w*|modulo\w*|horario\w*|temario\w*|syllabus|inscrib\w*|pagar|pago|reserva|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
 
     if (commercialKeywords.test(normalized)) {
       return false;

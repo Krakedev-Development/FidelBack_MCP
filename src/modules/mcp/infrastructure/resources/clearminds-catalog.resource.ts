@@ -65,6 +65,21 @@ export const CLEARMINDS_MCP_RESOURCES: McpResourceDefinition[] = [
     content: `# LÍNEA D: ASISTENTES DE IA PARA NEGOCIOS (B2B / PYMES)
 - Consultar siempre el RAG (file_search) para detalles vigentes, flujo de calificación y políticas de disponibilidad.`,
   },
+  {
+    uri: "brochure://diplomado-ia-docencia",
+    name: "Línea E: Diplomado en Inteligencia Artificial Aplicada a la Docencia",
+    description:
+      "Diplomado online en vivo avalado por el Instituto Superior Tecnológico Movilis para docentes y capacitadores. Consultar ficha general y promociones vigentes en el RAG.",
+    mimeType: "text/markdown",
+    productKey: "diplomado_ia_docencia",
+    requiredFields: [
+      "Nombre del interesado",
+      "Perfil educativo o área",
+      "Modalidad individual o grupal",
+    ],
+    content: `# LÍNEA E: DIPLOMADO EN IA APLICADA A LA DOCENCIA
+- Consultar siempre Información general | Diplomado IA aplicada a la docencia y Promociones navideñas | Diplomado IA aplicada a la docencia en el RAG (file_search).`,
+  },
 ];
 
 export const CLEARMINDS_MCP_TOOLS: McpToolDefinition[] = [

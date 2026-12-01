@@ -344,4 +344,21 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
     expect(sentPrompts[0]).toContain('¿Quieres que te explique cómo es el acompañamiento en las tutorías?');
     expect(sentPrompts[0]).toContain('PROHIBIDO volver a repetir horarios');
   });
+
+  it('recognizes diplomado_ia_docencia keywords on initial message so RAG stays enabled', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    await useCase.execute({
+      sessionId: 'sess-diplomado-1',
+      message: 'Hola, información del diplomado para docentes',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs[0].isFirstInteraction).toBe(true);
+    expect(capturedInputs[0].isPureGreetingWithoutContext).toBe(false);
+    expect(capturedInputs[0].useRagFirst).toBe(true);
+    expect(capturedInputs[0].vectorStoreId).toBe('vs_test_123');
+    expect(capturedInputs[0].systemPrompt).toContain('diplomado_ia_docencia');
+  });
 });

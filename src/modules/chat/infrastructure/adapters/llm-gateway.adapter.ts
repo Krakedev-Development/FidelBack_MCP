@@ -338,7 +338,7 @@ export class LlmGatewayAdapter {
 Devuelve SIEMPRE un objeto JSON válido con la siguiente estructura exacta:
 {
   "respuesta_chat": "Tu respuesta comercial en español al cliente",
-  "linea_detectada": "custom_software" | "krakedev_academy" | "aws_certifications" | "ai_assistants_b2b",
+  "linea_detectada": "custom_software" | "krakedev_academy" | "aws_certifications" | "ai_assistants_b2b" | "diplomado_ia_docencia",
   "intencion": "ALTO" | "MEDIO" | "BAJO",
   "justificacion_intencion": "Breve explicación de la intención comercial",
   "extraccion": [
@@ -369,8 +369,8 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
 
     const adBlock = input.adSummary
       ? `\nORIGEN PUBLICITARIO DEL LEAD (META ADS — TEXTO + IMAGEN DEL ANUNCIO):\n${input.adSummary}\nINSTRUCCIÓN CRÍTICA DE ANUNCIO:
-- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Software -> "custom_software", IA -> "ai_assistants_b2b").
-- Si el anuncio (texto o imagen) YA especifica un programa o certificación concreta (por ejemplo: "AWS Solutions Architect – Associate", "AI Practitioner", "Cloud Practitioner"), regístrala automáticamente como "captured" en "extraccion" y PROHIBIDO volver a preguntarle al cliente cuál certificación quiere. Asume directamente ese programa, dale la bienvenida sobre él (reconociendo cualquier promoción del anuncio como Black Friday si aparece) y pídele únicamente los datos que aún falten (ej. su nombre completo).\n`
+- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Diplomado / Docencia -> "diplomado_ia_docencia", Software -> "custom_software", IA B2B -> "ai_assistants_b2b").
+- Si el anuncio (texto o imagen) YA especifica un programa o certificación concreta (por ejemplo: "AWS Solutions Architect – Associate", "AI Practitioner", "Cloud Practitioner", "Diplomado en IA Aplicada a la Docencia"), regístrala automáticamente como "captured" en "extraccion" y PROHIBIDO volver a preguntarle al cliente cuál programa o certificación quiere. Asume directamente ese programa, dale la bienvenida sobre él (reconociendo cualquier promoción vigente del anuncio si aparece) y pídele únicamente los datos que aún falten (ej. su nombre completo).\n`
       : '';
 
     const broadcastBlock = input.broadcastContext?.trim()
@@ -389,11 +389,11 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
     const activeLineBlock = input.isPureGreetingWithoutContext
       ? `LÍNEA ACTIVA ACTUAL: Ninguna (SALUDO INICIAL SIN CONTEXTO DE PRODUCTO NI ANUNCIO).
 - El cliente únicamente saludó y NO mencionó ningún producto ni llegó por anuncio/campaña.
-- PROHIBIDO asumir KrakeDev, AWS, software a la medida o mencionar promociones (ni Black Friday, ni precios, ni cupones).
-- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS y la academia KrakeDev (sin precios ni promociones), y haz una sola pregunta cordial y simple para saber en qué programa o tema le gustaría información.`
+- PROHIBIDO asumir KrakeDev, AWS, Diplomado IA Docencia, software a la medida o mencionar promociones, precios o cupones.
+- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS, la academia KrakeDev y el Diplomado en IA para Docencia (sin precios ni promociones), y haz una sola pregunta cordial y simple para saber en qué programa o tema le gustaría información.`
       : input.activeProductKey
         ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}`
-        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
+        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications", "diplomado_ia_docencia" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
 
     const now = new Date();
     const currentDateIso = new Intl.DateTimeFormat('sv-SE', {
@@ -773,6 +773,7 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
         'krakedev_academy',
         'aws_certifications',
         'ai_assistants_b2b',
+        'diplomado_ia_docencia',
       ];
       const detected = validProducts.includes(parsed.linea_detectada as ProductLineKey)
         ? (parsed.linea_detectada as ProductLineKey)
