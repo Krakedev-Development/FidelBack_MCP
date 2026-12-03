@@ -257,6 +257,32 @@ export class ProcessInboundMessageUseCase {
     );
   }
 
+  private isOptOutMessage(message: string): boolean {
+    const norm = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!norm) {
+      return false;
+    }
+
+    if (
+      /^(stop|unsubscribe|baja|darme de baja|darse de baja|salir|cancelar suscripcion|cancelar mensajes)$/.test(
+        norm,
+      )
+    ) {
+      return true;
+    }
+
+    return /\b(no\s+(deseo|quiero)\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones|publicidad)|no\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones)|ya\s+no\s+(deseo|quiero)\s+(recibir\s+)?mas\s+(mensajes\w*|informacion)|no\s+me\s+(envien|manden|escriban)\s+mas(\s+mensajes\w*|\s+informacion)?|dejen\s+de\s+(escribir\w*|enviar\w*|mandar\w*|molestar\w*)|ya\s+no\s+me\s+(escriban|envien|manden)|dar(me)?\s+de\s+baja|eliminar\s+mi\s+(numero|contacto)|borren\s+mi\s+(numero|contacto))\b/.test(
+      norm,
+    );
+  }
+
   private async buildAdSummary(
     adContext: AdContextInput,
     apiKey?: string,
@@ -309,7 +335,9 @@ export class ProcessInboundMessageUseCase {
         where: { sessionId },
         data: {
           controlState: status,
-          ...(status === 'HUMAN_ACTIVE' ? { nextFollowUpAt: null } : {}),
+          ...(status === 'HUMAN_ACTIVE' || status === 'CLOSED'
+            ? { nextFollowUpAt: null }
+            : {}),
         },
       });
     } catch {
@@ -322,7 +350,9 @@ export class ProcessInboundMessageUseCase {
       message:
         status === 'HUMAN_ACTIVE'
           ? 'Modo Espejo activado (HUMAN_ACTIVE). Fidel escuchará en silencio sin responder al cliente.'
-          : 'Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.',
+          : status === 'CLOSED'
+            ? 'Sesión cerrada (CLOSED). Fidel no enviará más respuestas ni seguimientos al cliente.'
+            : 'Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.',
     };
   }
 
@@ -419,8 +449,10 @@ export class ProcessInboundMessageUseCase {
     });
     session.messagesCount += 1;
 
-    if (session.status === 'HUMAN_ACTIVE' || incomingRole === 'human_agent') {
-      session.status = 'HUMAN_ACTIVE';
+    if (session.status === 'HUMAN_ACTIVE' || session.status === 'CLOSED' || incomingRole === 'human_agent') {
+      if (incomingRole === 'human_agent') {
+        session.status = 'HUMAN_ACTIVE';
+      }
       return {
         sessionId: session.sessionId,
         tenantSlug: resolvedTenantSlug,
@@ -433,11 +465,61 @@ export class ProcessInboundMessageUseCase {
         extractedFields: session.extractedFields,
         mcpExecutions: [],
         notice:
-          'Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.',
+          session.status === 'CLOSED'
+            ? 'Sesión cerrada por baja del usuario (CLOSED). Fidel no responderá automáticamente.'
+            : 'Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.',
       };
     }
 
     const tenantConfig = await this.crmService.getTenantConfig(resolvedTenantSlug);
+
+    if (incomingRole === 'user' && !params.trainingMode && this.isOptOutMessage(effectiveMessage)) {
+      const optOutReply =
+        'Entendido, hemos registrado tu solicitud y ya no recibirás más mensajes por este medio. ¡Que tengas un excelente día!';
+      session.status = 'CLOSED';
+      session.history.push({
+        role: 'assistant',
+        content: optOutReply,
+        createdAt: new Date().toISOString(),
+      });
+      session.messagesCount += 1;
+
+      await this.persistTurnInSupabase({
+        sessionId: session.sessionId,
+        tenantId: tenantConfig.tenant.id,
+        productKey: session.activeProductKey,
+        controlState: 'CLOSED',
+        userMessage: effectiveMessage,
+        aiReply: optOutReply,
+        intentLevel: 'BAJO',
+        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        extractedFields: session.extractedFields,
+        mcpExecutions: [],
+      });
+
+      return {
+        sessionId: session.sessionId,
+        tenantSlug: resolvedTenantSlug,
+        tenantName: tenantConfig.tenant.name,
+        status: session.status,
+        optedOut: true,
+        ...(transcribedText ? { transcribedText } : {}),
+        replyText: optOutReply,
+        detectedProductKey: session.activeProductKey,
+        previousProductKey: session.activeProductKey,
+        productSwitched: false,
+        intentLevel: 'BAJO',
+        intentJustification: 'Solicitud explícita de baja (opt-out) por parte del contacto.',
+        extractedFields: session.extractedFields,
+        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        handoffRequested: false,
+        handoffCategory: null,
+        withinBusinessHours: this.isWithinAdvisorHours(),
+        incrementalSummary: session.incrementalSummary,
+        summaryUpdated: false,
+        mcpExecutions: [],
+      };
+    }
     const isClearMinds = resolvedTenantSlug === 'clearminds';
 
     const allBrochuresContext = isClearMinds
