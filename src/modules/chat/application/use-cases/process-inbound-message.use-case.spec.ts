@@ -361,4 +361,51 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
     expect(capturedInputs[0].vectorStoreId).toBe('vs_test_123');
     expect(capturedInputs[0].systemPrompt).toContain('diplomado_ia_docencia');
   });
+
+  it('closes session immediately without calling LLM or sending promos on "No recibir más mensajes"', async () => {
+    const { useCase, capturedInputs } = createDeps();
+    const session = useCase.getOrCreateMemorySession('sess-optout-1', 'krakedev_academy', 'clearminds');
+    const prev = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    session.history.push(
+      { role: 'assistant', content: 'Esta Navidad tenemos un cupón especial de $150', createdAt: prev },
+    );
+
+    const result = await useCase.execute({
+      sessionId: 'sess-optout-1',
+      message: 'No recibir más mensajes',
+      broadcastContext: '[Plantilla masiva] Navidad en Clear Minds',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs).toHaveLength(0);
+    expect(result.status).toBe('CLOSED');
+    expect((result as Record<string, unknown>).optedOut).toBe(true);
+    expect(result.replyText).toContain('ya no recibirás más mensajes');
+    expect(result.replyText).not.toContain('?');
+    expect(useCase.getSessionState('sess-optout-1').status).toBe('CLOSED');
+
+    const followUp = await useCase.execute({
+      sessionId: 'sess-optout-1',
+      message: 'Ok',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+    expect(capturedInputs).toHaveLength(0);
+    expect(followUp.ignoredByAi).toBe(true);
+    expect(followUp.replyText).toBeNull();
+  });
+
+  it('does not treat a normal schedule objection as an opt-out request', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    await useCase.execute({
+      sessionId: 'sess-obj-1',
+      message: 'No quiero ese horario del sábado, ¿tienen otro?',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs).toHaveLength(1);
+  });
 });
