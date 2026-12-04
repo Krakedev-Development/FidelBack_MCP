@@ -9,7 +9,7 @@ set -Eeuo pipefail
 
 TARBALL="${1:?falta tarball}"
 RELEASE_ID="${2:-$(date +%Y%m%d%H%M%S)}"
-STACK_DIR="/srv/docker/${VPS_STACK_NAME:-fidelback-mcp}"
+STACK_DIR="${VPS_STACK_DIR:-/srv/docker/${VPS_STACK_NAME:-fidelback-mcp}}"
 COMPOSE_FILE="${STACK_DIR}/compose.yml"
 API_DIR="${STACK_DIR}/api"
 NEW_DIR="${STACK_DIR}/api.new"
@@ -98,8 +98,8 @@ fi
 
 STAGE="limpieza posterior al despliegue"
 # Mantener solo la imagen actual (latest) y la anterior en prod (back-${RELEASE_ID}).
-# Se borran contenedores parados, imagenes antiguas del proyecto, volumenes huorfanos,
-# tarballs/scripts de /tmp y la build cache no usada.
+# Se borran imagenes antiguas del proyecto, tarballs/scripts de /tmp y la cache
+# de build no usada. No se usan prunes globales: afectarian a otros stacks.
 if command -v docker >/dev/null 2>&1; then
   while IFS= read -r img; do
     [ -z "$img" ] && continue
@@ -108,7 +108,14 @@ if command -v docker >/dev/null 2>&1; then
     fi
   done < <(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^fidelback-api:' || true)
 
-  rm -f "$TARBALL" /tmp/fidelback-mcp-deploy.sh
+  # BuildKit comparte cache entre stacks: se purga solo la no usada y con
+  # antiguedad minima. Desactivable con DEPLOY_PRUNE_BUILD_CACHE=0.
+  if [ "${DEPLOY_PRUNE_BUILD_CACHE:-1}" = "1" ]; then
+    echo "[limpieza] cache de build no usada (until=${DEPLOY_BUILD_CACHE_MAX_AGE:-168h})"
+    docker builder prune -f --filter "until=${DEPLOY_BUILD_CACHE_MAX_AGE:-168h}" 2>&1 | tail -n 3 || true
+  fi
+
+  rm -f "$TARBALL" /tmp/fidelback-mcp-deploy.sh /tmp/fidelback-mcp-compose.yml
 fi
 
 STAGE="limpiar version anterior"
