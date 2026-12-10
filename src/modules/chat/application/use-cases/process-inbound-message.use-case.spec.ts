@@ -408,4 +408,38 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
 
     expect(capturedInputs).toHaveLength(1);
   });
+
+  it('applies sales intent rubric: "está muy caro" -> BAJO, "lo voy a pensar" -> keeps intent + handoff, short replies -> step down', async () => {
+    const { useCase } = createDeps();
+    const session = useCase.getOrCreateMemorySession('sess-rubric-1', 'krakedev_academy', 'clearminds');
+    const prev = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    session.history.push({ role: 'assistant', content: 'El programa cuesta $280.', createdAt: prev });
+    session.lastIntentLevel = 'ALTO';
+
+    const thinkingRes = await useCase.execute({
+      sessionId: 'sess-rubric-1',
+      message: 'Lo voy a pensar y te aviso',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+    expect(thinkingRes.intentLevel).toBe('ALTO');
+    expect(thinkingRes.handoffRequested).toBe(true);
+    expect(thinkingRes.handoffCategory).toBe('SALES_REQUEST');
+
+    const shortRes = await useCase.execute({
+      sessionId: 'sess-rubric-1',
+      message: 'Gracias',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+    expect(shortRes.intentLevel).toBe('MEDIO');
+
+    const expensiveRes = await useCase.execute({
+      sessionId: 'sess-rubric-1',
+      message: 'Está muy caro para mí',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+    expect(expensiveRes.intentLevel).toBe('BAJO');
+  });
 });

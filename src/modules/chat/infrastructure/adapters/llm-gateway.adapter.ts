@@ -365,6 +365,21 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
 - ANTI-REPETICIÓN Y AVANCE REAL:
   - Antes de redactar "respuesta_chat", revisa tus últimos mensajes en el historial reciente y PROHIBIDO repetir o parafrasear datos ya entregados (horarios, tutorías, modalidad, campus o precios ya informados).
   - Al elegir la pregunta final, PROHIBIDO preguntar por un subtema casi idéntico al que acabas de explicar (ej. si explicaste horarios o tutorías, no preguntes por "acompañamiento en tutorías" ni "soporte en tutorías"); abre un eje distinto (ej. temario, inversión/promoción, fecha de inicio o qué otra duda tiene).
+- RÚBRICA OFICIAL DE INTENCIÓN DE COMPRA ("intencion" y "justificacion_intencion"):
+  ${input.previousIntentLevel ? `- Intención registrada en el turno anterior: "${input.previousIntentLevel}". Úsala como referencia para las reglas de desempate.` : '- Intención previa: Ninguna (inicio de evaluación).'}
+  - "BAJO" (Frío / Solo curioseando):
+    * No realiza preguntas, no responde a Fidel, da únicamente respuestas muy cortas (palabras sueltas), se enoja o insulta a Fidel.
+    * Dice explícitamente que "está muy caro" (o fuera de presupuesto) -> bajar intención a "BAJO".
+    * En líneas B2B ("custom_software", "ai_assistants_b2b"): si no da detalles ni explica lo que busca, puede ser "BAJO".
+  - "MEDIO" (Tibio / Evaluando):
+    * Hace preguntas reiterativas sobre el programa/servicio o no responde a las preguntas de calificación que le hace Fidel.
+    * Si venía de "ALTO" y empieza a responder solo con palabras cortas (ej. "ok", "gracias"), baja un nivel a "MEDIO" (y si ya estaba en "MEDIO", baja a "BAJO").
+  - "ALTO" (Lead Caliente / Listo para cerrar):
+    * Contesta que "sí quiere inscribirse", "sí me interesa", acepta contactarse con un asesor o pide contactarse con un asesor.
+    * Tiene respuestas largas/detalladas y hace preguntas útiles (no reiterativas), entrega todos sus datos o pide link/cuenta de pago.
+    * En B2B ("custom_software", "ai_assistants_b2b"): cuando explica su problema, da detalles específicos de lo que busca o entrega datos de su empresa -> es "ALTO" (aunque no pregunte precio).
+  - OBJECIÓN "LO VOY A PENSAR" / "TE AVISO":
+    * Si el cliente dice "lo voy a pensar" o "te aviso", mantén el nivel de intención previo (${input.previousIntentLevel || 'MEDIO'}), incluye "transferir_a_humano" con "motivo_escalamiento": "SALES_REQUEST" y coordina el contacto con el asesor.
 `;
 
     const adBlock = input.adSummary

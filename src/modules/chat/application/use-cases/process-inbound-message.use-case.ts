@@ -11,6 +11,7 @@ import { OpenAiRagService } from '../../../knowledge/application/services/openai
 import { LlmGatewayAdapter } from '../../infrastructure/adapters/llm-gateway.adapter';
 import {
   AdContextInput,
+  LlmTurnOutput,
   ProductLineKey,
   StructuredExtractionItem,
 } from '../../domain/interfaces/llm-gateway.port';
@@ -20,6 +21,7 @@ export interface InMemorySessionState {
   tenantSlug: string;
   status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED';
   activeProductKey: ProductLineKey | null;
+  lastIntentLevel?: 'ALTO' | 'MEDIO' | 'BAJO';
   adSummary?: string;
   broadcastContext?: string;
   incrementalSummary: string;
@@ -101,6 +103,7 @@ export class ProcessInboundMessageUseCase {
             orderBy: { createdAt: 'desc' },
             take: 1,
           },
+          lead: true,
         },
       });
 
@@ -148,6 +151,11 @@ export class ProcessInboundMessageUseCase {
           : conv.controlState === 'CLOSED'
             ? 'CLOSED'
             : 'AI_ACTIVE';
+
+      const dbIntent = conv.lead?.purchaseIntent?.toUpperCase();
+      if (dbIntent === 'ALTO' || dbIntent === 'MEDIO' || dbIntent === 'BAJO') {
+        session.lastIntentLevel = dbIntent;
+      }
     } catch {
       // Fallback cleanly to in-memory
     }
@@ -255,6 +263,83 @@ export class ProcessInboundMessageUseCase {
         norm,
       )
     );
+  }
+
+  private applySalesIntentRubric(
+    message: string,
+    session: InMemorySessionState,
+    llmOutput: LlmTurnOutput,
+    isPureGreeting: boolean,
+    answeredPendingQuestion: boolean,
+  ): void {
+    if (isPureGreeting) {
+      llmOutput.intentLevel = 'BAJO';
+      return;
+    }
+
+    const norm = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (
+      /\b(est[aá]\s+muy\s+caro|muy\s+caro|demasiado\s+caro|muy\s+costoso|fuera\s+de\s+mi\s+presupuesto)\b/i.test(
+        norm,
+      )
+    ) {
+      llmOutput.intentLevel = 'BAJO';
+      llmOutput.intentJustification =
+        'Objeción de precio ("está muy caro"): intención bajada a BAJO según rúbrica comercial.';
+      return;
+    }
+
+    if (
+      /\b(lo\s+voy\s+a\s+pensar|luego\s+te\s+aviso|te\s+aviso|lo\s+pienso|despues\s+te\s+confirmo)\b/i.test(
+        norm,
+      )
+    ) {
+      const preserved = session.lastIntentLevel || llmOutput.intentLevel;
+      llmOutput.intentLevel = preserved;
+      llmOutput.handoffCategory = llmOutput.handoffCategory || 'SALES_REQUEST';
+      if (!llmOutput.mcpToolCalls.some((t) => t.toolName === 'transferir_a_humano')) {
+        llmOutput.mcpToolCalls.push({
+          toolName: 'transferir_a_humano',
+          arguments: { reason: 'thinking_objection_advisor_followup' },
+        });
+      }
+      llmOutput.intentJustification = `Objeción "lo voy a pensar / te aviso": se mantiene intención ${preserved} y se escala a asesor.`;
+      return;
+    }
+
+    const words = norm
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const isPositiveInterest =
+      /\b(si\s+me\s+interesa|si\s+quiero|acepto|asesor|inscrib|matricul|pago|pagar|link|cuenta)\b/i.test(
+        norm,
+      );
+
+    if (
+      session.lastIntentLevel &&
+      !answeredPendingQuestion &&
+      !isPositiveInterest &&
+      words.length > 0 &&
+      words.length <= 2 &&
+      !message.includes('?')
+    ) {
+      if (session.lastIntentLevel === 'ALTO') {
+        llmOutput.intentLevel = 'MEDIO';
+        llmOutput.intentJustification =
+          'Respuesta corta tras interés ALTO: se reduce un nivel a MEDIO según rúbrica comercial.';
+      } else if (session.lastIntentLevel === 'MEDIO') {
+        llmOutput.intentLevel = 'BAJO';
+        llmOutput.intentJustification =
+          'Respuesta corta tras interés MEDIO: se reduce un nivel a BAJO según rúbrica comercial.';
+      }
+    }
   }
 
   private isOptOutMessage(message: string): boolean {
@@ -672,9 +757,18 @@ export class ProcessInboundMessageUseCase {
       hoursSinceLastMessage,
       isPureGreetingWithoutContext,
       pendingQuestionAnswered,
+      previousIntentLevel: session.lastIntentLevel ?? null,
       recentHistory,
       userMessage: effectiveMessage,
     });
+
+    this.applySalesIntentRubric(
+      effectiveMessage,
+      session,
+      llmOutput,
+      isPureGreetingWithoutContext,
+      Boolean(pendingQuestionAnswered),
+    );
 
     const previousProductKey = session.activeProductKey;
     const productSwitched =
@@ -731,6 +825,8 @@ export class ProcessInboundMessageUseCase {
         handoffRequested = true;
       }
     }
+
+    session.lastIntentLevel = llmOutput.intentLevel;
 
     const withinBusinessHours = this.isWithinAdvisorHours();
     if (handoffRequested && !withinBusinessHours) {
