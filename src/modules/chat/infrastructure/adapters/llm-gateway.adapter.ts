@@ -478,13 +478,15 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
 
     const canFailoverToGemini = !input.apiKey && this.hasProviderKey("gemini");
     const canFailoverToOpenAi = !input.apiKey && this.hasProviderKey("openai");
+    const allowedUrls = this.collectAllowedUrls(input, fullSystemPrompt);
 
+    let result: LlmTurnOutput;
     if (input.provider === "gemini") {
       try {
         const geminiKey = this.resolveApiKey("gemini", input.apiKey);
-        return await this.executeGeminiCommercialTurn(
+        result = await this.executeGeminiCommercialTurn(
           input,
-          fullSystemPrompt,
+          this.appendNoRagUrlGuard(fullSystemPrompt),
           geminiKey,
           start,
         );
@@ -494,16 +496,21 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
             `Failover automático Gemini -> OpenAI en turno comercial: ${(err as Error).message}`,
           );
           const openAiKey = this.resolveApiKey("openai");
-          return this.executeOpenAiCompletionsCommercialTurn(
+          result = await this.executeOpenAiCompletionsCommercialTurn(
             input,
-            fullSystemPrompt,
+            this.appendNoRagUrlGuard(fullSystemPrompt),
             openAiKey,
             start,
             this.getDefaultModel("openai"),
           );
+        } else {
+          throw err;
         }
-        throw err;
       }
+      return {
+        ...result,
+        replyText: this.sanitizeReplyUrls(result.replyText, allowedUrls),
+      };
     }
 
     // Proveedor principal OpenAI (con cascada RAG Responses -> Chat Completions -> Gemini failover)
@@ -515,13 +522,17 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
       this.logger.warn(
         "OPENAI_API_KEY ausente; ejecutando turno comercial directamente con Gemini.",
       );
-      return this.executeGeminiCommercialTurn(
+      result = await this.executeGeminiCommercialTurn(
         input,
-        fullSystemPrompt,
+        this.appendNoRagUrlGuard(fullSystemPrompt),
         this.resolveApiKey("gemini"),
         start,
         this.getDefaultModel("gemini"),
       );
+      return {
+        ...result,
+        replyText: this.sanitizeReplyUrls(result.replyText, allowedUrls),
+      };
     }
 
     const openAiKey = this.resolveApiKey("openai", input.apiKey);
@@ -529,13 +540,17 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
 
     if (input.vectorStoreId) {
       try {
-        return await this.executeOpenAiResponsesCommercialTurn(
+        result = await this.executeOpenAiResponsesCommercialTurn(
           input,
           fullSystemPrompt,
           openAiKey,
           start,
           openAiModel,
         );
+        return {
+          ...result,
+          replyText: this.sanitizeReplyUrls(result.replyText, allowedUrls),
+        };
       } catch (ragErr) {
         this.logger.warn(
           `Responses RAG falló; intentando OpenAI Chat Completions sin vectorStore: ${(ragErr as Error).message}`,
@@ -544,9 +559,9 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
     }
 
     try {
-      return await this.executeOpenAiCompletionsCommercialTurn(
+      result = await this.executeOpenAiCompletionsCommercialTurn(
         input,
-        fullSystemPrompt,
+        this.appendNoRagUrlGuard(fullSystemPrompt),
         openAiKey,
         start,
         openAiModel,
@@ -556,16 +571,22 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
         this.logger.warn(
           `Failover automático OpenAI -> Gemini en turno comercial: ${(openAiErr as Error).message}`,
         );
-        return this.executeGeminiCommercialTurn(
+        result = await this.executeGeminiCommercialTurn(
           input,
-          fullSystemPrompt,
+          this.appendNoRagUrlGuard(fullSystemPrompt),
           this.resolveApiKey("gemini"),
           start,
           this.getDefaultModel("gemini"),
         );
+      } else {
+        throw openAiErr;
       }
-      throw openAiErr;
     }
+
+    return {
+      ...result,
+      replyText: this.sanitizeReplyUrls(result.replyText, allowedUrls),
+    };
   }
 
   private async executeGeminiCommercialTurn(
@@ -664,7 +685,7 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
           input: [
             {
               role: "developer",
-              content: `${fullSystemPrompt}\n\nIMPORTANTE: Tu salida completa debe ser estrictamente un objeto JSON válido conforme al formato solicitado.\nRECUERDA: Aplica estrictamente el Manual de Comportamiento Global (POLÍTICAS) y usa ÚNICAMENTE datos verificados de file_search. Si piden explicar conceptos técnicos/académicos o practicar temas ajenos, devuelve "fuera_de_alcance": true.`,
+              content: `${fullSystemPrompt}\n\nIMPORTANTE: Tu salida completa debe ser estrictamente un objeto JSON válido conforme al formato solicitado.\nRECUERDA: Aplica estrictamente el Manual de Comportamiento Global (POLÍTICAS) y usa ÚNICAMENTE datos verificados de file_search. Si piden explicar conceptos técnicos/académicos o practicar temas ajenos, devuelve "fuera_de_alcance": true.\nENLACES Y TEMARIOS/PENSUM: "pensum" equivale a "temario / syllabus / brochure". NUNCA inventes ni acortes URLs (prohibido bit.ly o enlaces que no aparezcan literalmente en file_search o en las políticas autorizadas).`,
             },
             ...input.recentHistory.map((m) => ({
               role: m.role,
@@ -676,7 +697,7 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
             {
               type: "file_search",
               vector_store_ids: [input.vectorStoreId],
-              max_num_results: 8,
+              max_num_results: 15,
             },
           ],
           text: {
@@ -849,6 +870,54 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
       );
     }
     return previousSummary;
+  }
+
+  private static readonly OFFICIAL_AUTHORIZED_URLS = [
+    'https://drive.google.com/file/d/1godC01fw8ztyh0550ZgwwAyYgSKYnRp6/view?usp=sharing',
+    'https://drive.google.com/file/d/1y-dD7NS5zFTzEH4f4BUuPR0pJY_S3AQN/view?usp=drive_link',
+    'https://drive.google.com/drive/folders/1wyRPzFvxxyil8K7UQlhR3lvStz3wLP-z?usp=drive_link',
+    'https://drive.google.com/file/d/1RSyqeZ9m-xSZXraLHG34pT3adDhXSJT8/view?usp=sharing',
+    'https://drive.google.com/drive/folders/1Q_DQn5Uw8iMuW8LC2ruoNWTErZ2Gt9Ym?usp=sharing',
+  ];
+
+  private appendNoRagUrlGuard(prompt: string): string {
+    return `${prompt}\n\nADVERTENCIA SIN RAG: En este turno NO hay acceso a file_search. PROHIBIDO inventar URLs, acortadores (bit.ly) ni precios o fechas que no figuren literalmente en este prompt.`;
+  }
+
+  private collectAllowedUrls(input: LlmTurnInput, fullSystemPrompt: string): Set<string> {
+    const allowed = new Set<string>(LlmGatewayAdapter.OFFICIAL_AUTHORIZED_URLS);
+    const sources = [fullSystemPrompt, input.adSummary || '', input.broadcastContext || ''];
+    for (const src of sources) {
+      const matches = src.match(/https?:\/\/[^\s)>"'\]]+/gi) || [];
+      for (const raw of matches) {
+        allowed.add(raw.replace(/[.,;:!?]+$/, ''));
+      }
+    }
+    return allowed;
+  }
+
+  private sanitizeReplyUrls(replyText: string, allowedUrls: Set<string>): string {
+    if (!replyText) return replyText;
+
+    const urlOrShortenerRegex =
+      /(?:https?:\/\/[^\s)>"'\]]+|(?:bit\.ly|tinyurl\.com|t\.co|rb\.gy|shorturl\.at)\/[^\s)>"'\]]+)/gi;
+
+    return replyText
+      .replace(urlOrShortenerRegex, (rawMatch) => {
+        const trailingMatch = rawMatch.match(/[.,;:!?]+$/);
+        const trailing = trailingMatch ? trailingMatch[0] : '';
+        const cleanUrl = trailing ? rawMatch.slice(0, -trailing.length) : rawMatch;
+
+        const isMeetClearMinds = /^https:\/\/meet\.clearminds\.ec\/[a-z0-9-]+$/i.test(cleanUrl);
+        if (allowedUrls.has(cleanUrl) || isMeetClearMinds) {
+          return rawMatch;
+        }
+
+        this.logger.warn(`[BlockedUrl] URL no autorizada removida de respuesta: ${cleanUrl}`);
+        return `(enlace disponible con un asesor)${trailing}`;
+      })
+      .replace(/ {2,}/g, ' ')
+      .trim();
   }
 
   private safeParseJson(
