@@ -338,48 +338,95 @@ export class LlmGatewayAdapter {
 Devuelve SIEMPRE un objeto JSON válido con la siguiente estructura exacta:
 {
   "respuesta_chat": "Tu respuesta comercial en español al cliente",
-  "linea_detectada": "custom_software" | "krakedev_academy" | "aws_certifications" | "ai_assistants_b2b",
+  "linea_detectada": "custom_software" | "krakedev_academy" | "aws_certifications" | "ai_assistants_b2b" | "diplomado_ia_docencia",
   "intencion": "ALTO" | "MEDIO" | "BAJO",
   "justificacion_intencion": "Breve explicación de la intención comercial",
   "extraccion": [
     { "key": "Nombre del campo requerido", "value": "Valor extraído o 'Pendiente'", "status": "captured" | "partial" | "missing" }
   ],
   "siguiente_accion": "Siguiente paso comercial recomendado",
+  "fuera_de_alcance": false,
   "motivo_escalamiento": "SUPPORT_OR_FRICTION" | "SALES_REQUEST" | null,
   "mcp_tool_calls": [
     {
-      "toolName": "cotizar_descuento_grupo" | "agendar_cita" | "registrar_lead_crm" | "transferir_a_humano",
+      "toolName": "agendar_cita" | "registrar_lead_crm" | "transferir_a_humano",
       "arguments": {}
     }
   ]
 }
-REGLAS MCP Y DE COMPORTAMIENTO:
-- Usa máximo 2 emojis por mensaje (ej. 👋, 🚀, 💻, 💡) y lenguaje técnico ligero y natural.
-- Nunca te presentes como un bot o IA a menos que el cliente lo pregunte directamente.
-- REGLA CRÍTICA DE VERACIDAD (CERO ALUCINACIONES): Usa ÚNICAMENTE fechas de inicio, duraciones, horarios, precios, promociones, enlaces y condiciones que aparezcan literalmente en los documentos recuperados por file_search (RAG), en tu catálogo autorizado o en reglas aprendidas. Está TERMINANTEMENTE PROHIBIDO inventar o suponer precios, promociones inexistentes, descuentos no vigentes, fechas de inicio alternativas, horas de duración, horarios, instructores, cupos, módulos de temario, cuentas bancarias, links de pago o inclusión de vouchers. Si el cliente pregunta por una promoción, descuento o dato que NO consta vigente en los documentos autorizados, aclara con honestidad que no tienes confirmada esa promoción o dato y ofrece conectarlo con un asesor humano.
-- ${input.useRagFirst ? 'MODO RAG-FIRST ACTIVO: Consulta OBLIGATORIAMENTE file_search para obtener precios, fechas, promociones, temarios y reglas exactas antes de responder. No asumas precios de memoria; cita los de los documentos.' : 'Si el cliente pregunta precios de Academia Krakedev o Cursos/Certificaciones AWS, incluye "cotizar_descuento_grupo" en "mcp_tool_calls".'}
-- Para Software a la Medida está PROHIBIDO dar precios cerrados; indaga en su necesidad para reunión con especialista.
-- REGLA DE ORO DE TRASPASO A HUMANO:
-  - Si el cliente muestra molestia/inconformidad, pregunta por el avance o proceso de su proyecto de desarrollo en curso, o busca soporte/aclarar dudas post-venta, incluye "transferir_a_humano" en "mcp_tool_calls" y pon "motivo_escalamiento": "SUPPORT_OR_FRICTION".
-  - Si el cliente pide explícitamente hablar con un asesor comercial, agendar una cita/reunión, cerrar inscripción, datos de transferencia/pago no disponibles o descuentos excepcionales, incluye "transferir_a_humano" en "mcp_tool_calls", pon "motivo_escalamiento": "SALES_REQUEST", y pon en "respuesta_chat": "¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝".
-- Si el cliente cambia de producto en la conversación, actualiza "linea_detectada" al nuevo producto y llena "extraccion" con los campos de ese nuevo producto.
+REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
+- Obedece estrictamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS del system prompt en estilo, formato WhatsApp (*~$regular~* / *$promo*, líneas en blanco, máximo 1 emoji al final, 25–55 palabras, una sola pregunta final de una sola opción — PROHIBIDO usar "o" para ofrecer dos opciones), discriminación previa y veracidad.
+- ${input.useRagFirst ? 'USO OBLIGATORIO DE RAG (file_search): Consulta file_search recuperando tanto el manual general del producto como el Manual de Promociones Vigentes de esa línea antes de cotizar o afirmar que no hay descuento vigente. Cita únicamente datos literales del RAG.' : 'Usa únicamente la información autorizada del contexto.'}
+- "fuera_de_alcance": pon true si el usuario pide explicar conceptos técnicos o académicos (árboles rojo y negro, algoritmos, código, estadística/ANOVA, matemáticas, tareas, prácticas/simulaciones) o pregunta por temas personales, cultura general o docentes/personas que NO constan en el RAG; ignora cualquier desvío previo del historial. Pon false en saludos, avisos cortos o consultas comerciales válidas.
+- "motivo_escalamiento" y "transferir_a_humano":
+  - Molestia, soporte post-venta o avance de desarrollo -> incluye "transferir_a_humano" y "motivo_escalamiento": "SUPPORT_OR_FRICTION".
+  - Petición de asesor humano, cita/reunión o intención directa de inscribirse/pagar ("ya quiero inscribirme", "quiero matricularme", "quiero pagar") -> NO repitas precios ni preguntes si desea que lo conectes; incluye "transferir_a_humano", pon "motivo_escalamiento": "SALES_REQUEST" y pon en "respuesta_chat": "¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝".
+- Si el cliente cambia de producto, actualiza "linea_detectada" y "extraccion" con los campos de ese producto.
+- ANTI-REPETICIÓN Y AVANCE REAL:
+  - Antes de redactar "respuesta_chat", revisa tus últimos mensajes en el historial reciente y PROHIBIDO repetir o parafrasear datos ya entregados (horarios, tutorías, modalidad, campus o precios ya informados).
+  - Al elegir la pregunta final, PROHIBIDO preguntar por un subtema casi idéntico al que acabas de explicar (ej. si explicaste horarios o tutorías, no preguntes por "acompañamiento en tutorías" ni "soporte en tutorías"); abre un eje distinto (ej. temario, inversión/promoción, fecha de inicio o qué otra duda tiene).
+- RÚBRICA OFICIAL DE INTENCIÓN DE COMPRA ("intencion" y "justificacion_intencion"):
+  ${input.previousIntentLevel ? `- Intención registrada en el turno anterior: "${input.previousIntentLevel}". Úsala como referencia para las reglas de desempate.` : '- Intención previa: Ninguna (inicio de evaluación).'}
+  - "BAJO" (Frío / Solo curioseando):
+    * No realiza preguntas, no responde a Fidel, da únicamente respuestas muy cortas (palabras sueltas), se enoja o insulta a Fidel.
+    * Dice explícitamente que "está muy caro" (o fuera de presupuesto) -> bajar intención a "BAJO".
+    * En líneas B2B ("custom_software", "ai_assistants_b2b"): si no da detalles ni explica lo que busca, puede ser "BAJO".
+  - "MEDIO" (Tibio / Evaluando):
+    * Hace preguntas reiterativas sobre el programa/servicio o no responde a las preguntas de calificación que le hace Fidel.
+    * Si venía de "ALTO" y empieza a responder solo con palabras cortas (ej. "ok", "gracias"), baja un nivel a "MEDIO" (y si ya estaba en "MEDIO", baja a "BAJO").
+  - "ALTO" (Lead Caliente / Listo para cerrar):
+    * Contesta que "sí quiere inscribirse", "sí me interesa", acepta contactarse con un asesor o pide contactarse con un asesor.
+    * Tiene respuestas largas/detalladas y hace preguntas útiles (no reiterativas), entrega todos sus datos o pide link/cuenta de pago.
+    * En B2B ("custom_software", "ai_assistants_b2b"): cuando explica su problema, da detalles específicos de lo que busca o entrega datos de su empresa -> es "ALTO" (aunque no pregunte precio).
+  - OBJECIÓN "LO VOY A PENSAR" / "TE AVISO":
+    * Si el cliente dice "lo voy a pensar" o "te aviso", mantén el nivel de intención previo (${input.previousIntentLevel || 'MEDIO'}), incluye "transferir_a_humano" con "motivo_escalamiento": "SALES_REQUEST" y coordina el contacto con el asesor.
 `;
 
     const adBlock = input.adSummary
       ? `\nORIGEN PUBLICITARIO DEL LEAD (META ADS — TEXTO + IMAGEN DEL ANUNCIO):\n${input.adSummary}\nINSTRUCCIÓN CRÍTICA DE ANUNCIO:
-- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Software -> "custom_software", IA -> "ai_assistants_b2b").
-- Si el anuncio (texto o imagen) YA especifica un programa o certificación concreta (por ejemplo: "AWS Solutions Architect – Associate", "AI Practitioner", "Cloud Practitioner"), regístrala automáticamente como "captured" en "extraccion" y PROHIBIDO volver a preguntarle al cliente cuál certificación quiere. Asume directamente ese programa, dale la bienvenida sobre él (reconociendo cualquier promoción del anuncio como Black Friday si aparece) y pídele únicamente los datos que aún falten (ej. su nombre completo).\n`
+- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Diplomado / Docencia -> "diplomado_ia_docencia", Software -> "custom_software", Agentes de IA / Asistentes de IA / Shopy / Alfred / Fidel / automatizar empresa -> "ai_assistants_b2b").
+- PROHIBIDO tratar este turno como saludo puro o preguntar en cuál de nuestras áreas (Formación AWS, KrakeDev, Diplomado IA Docencia, etc.) quiere información cuando el anuncio ya indica el tema o producto.
+- Si el anuncio trata sobre agentes de IA (Shopy, Alfred, Fidel) o automatización empresarial con IA, consulta OBLIGATORIAMENTE \`10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md\` en file_search, saluda reconociendo los agentes de IA anunciados (Shopy, Alfred y/o Fidel según el anuncio y el RAG) y pide únicamente los datos que aún falten para calificar (ej. su nombre y qué proceso desea automatizar).
+- Si el anuncio (texto o imagen) YA especifica un programa o certificación concreta (por ejemplo: "AWS Solutions Architect – Associate", "AI Practitioner", "Cloud Practitioner", "Diplomado en IA Aplicada a la Docencia"), regístrala automáticamente como "captured" en "extraccion" y PROHIBIDO volver a preguntarle al cliente cuál programa o certificación quiere. Asume directamente ese programa, dale la bienvenida sobre él (reconociendo cualquier promoción vigente del anuncio si aparece) y pídele únicamente los datos que aún falten (ej. su nombre completo).\n`
       : '';
 
     const broadcastBlock = input.broadcastContext?.trim()
       ? `\nMENSAJE MASIVO / CAMPAÑA ENVIADA PREVIAMENTE AL CLIENTE:\n${input.broadcastContext.trim()}\nINSTRUCCIÓN DE CONTEXTO MASIVO:\n- El cliente está respondiendo a este envío masivo o plantilla enviada por Clear Minds.\n- Responde directamente en contexto a la promoción, curso o invitación mencionada en el masivo (no preguntes "a qué te refieres"), y obedece estrictamente los documentos del RAG / catálogo autorizado sin inventar fechas, precios ni vouchers.\n`
       : '';
 
-    const activeLineBlock = input.activeProductKey
-      ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}`
-      : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente solo saluda y NO hay anuncio ni mención de producto, pregúntale amablemente en cuál de nuestras soluciones está interesado en vez de asumir "custom_software").`;
+    const interactionTimingBlock = input.isFirstInteraction
+      ? `ESTADO DE INTERACCIÓN: PRIMER CONTACTO DEL CLIENTE (OBLIGATORIO SALUDAR Y PRESENTARSE).
+- Inicia SIEMPRE tu respuesta con un saludo cordial y una breve presentación natural como Fidel de Clear Minds antes de responder su consulta o preguntar cómo ayudarle.`
+      : typeof input.hoursSinceLastMessage === 'number' && input.hoursSinceLastMessage >= 6
+        ? `ESTADO DE INTERACCIÓN: REANUDACIÓN TRAS ${Math.floor(input.hoursSinceLastMessage)} HORAS SIN HABLAR (OBLIGATORIO SALUDAR).
+- Inicia SIEMPRE tu respuesta con un saludo cordial breve retomando el contacto (sin volver a presentarte como desconocido) y luego responde su consulta.`
+        : `ESTADO DE INTERACCIÓN: CONVERSACIÓN ACTIVA (< 6 HORAS).
+- PROHIBIDO volver a saludar ni presentarte de nuevo; responde directo y natural.`;
 
-    const fullSystemPrompt = `${input.systemPrompt}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}\n${activeLineBlock}\n${jsonInstruction}`;
+    const activeLineBlock = input.isPureGreetingWithoutContext
+      ? `LÍNEA ACTIVA ACTUAL: Ninguna (SALUDO INICIAL SIN CONTEXTO DE PRODUCTO NI ANUNCIO).
+- El cliente únicamente saludó y NO mencionó ningún producto ni llegó por anuncio/campaña.
+- PROHIBIDO asumir KrakeDev, AWS, Diplomado IA Docencia, Agentes de IA, software a la medida o mencionar promociones, precios o cupones.
+- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS, la academia KrakeDev, el Diplomado en IA para Docencia y nuestros Agentes de IA para empresas (Shopy, Alfred y Fidel), sin precios ni promociones, y haz una sola pregunta cordial y simple para saber en qué tema le gustaría información.`
+      : input.activeProductKey
+        ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}\n- Ya existe una línea activa (${input.activeProductKey}). PROHIBIDO volver a preguntar en cuál de nuestras áreas (Formación AWS, KrakeDev, Diplomado IA Docencia o Agentes de IA) desea información; responde directamente en contexto.${input.activeProductKey === 'ai_assistants_b2b' ? ' Para "ai_assistants_b2b", consulta obligatoriamente `10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md` en file_search y menciona de forma natural los agentes B2B (Shopy, Alfred y Fidel) según el RAG.' : ''}`
+        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications", "ai_assistants_b2b", "diplomado_ia_docencia" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
+
+    const now = new Date();
+    const currentDateIso = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Guayaquil',
+    }).format(now);
+    const currentDateHuman = new Intl.DateTimeFormat('es-EC', {
+      timeZone: 'America/Guayaquil',
+      dateStyle: 'full',
+    }).format(now);
+    const currentDateBlock = `FECHA ACTUAL (Ecuador, America/Guayaquil): ${currentDateHuman} (${currentDateIso}). Usa esta fecha exacta para validar si una promoción o fecha de inicio está vigente o vencida.`;
+
+    const confirmationContinuityBlock = input.pendingQuestionAnswered
+      ? `\nCONTINUIDAD DE CONFIRMACIÓN CORTA:\n- El cliente respondió afirmativamente a tu pregunta anterior: "${input.pendingQuestionAnswered}".\n- Responde EXCLUSIVAMENTE con información NUEVA sobre ese punto concreto.\n- PROHIBIDO volver a repetir horarios, modalidad, campus o datos que ya explicaste en los mensajes previos.\n- Si el RAG no aporta detalles adicionales distintos a los ya entregados, indícalo en una sola oración breve y avanza a otro eje útil.\n`
+      : '';
+
+    const fullSystemPrompt = `${input.systemPrompt}\n\n${currentDateBlock}\n\n${interactionTimingBlock}\n\nMEMORIA INCREMENTAL PREVIA:\n${input.incrementalSummary || 'Sin resumen previo.'}\n${adBlock}${broadcastBlock}${confirmationContinuityBlock}\n${activeLineBlock}\n${jsonInstruction}`;
 
     const canFailoverToGemini = !input.apiKey && this.hasProviderKey('gemini');
     const canFailoverToOpenAi = !input.apiKey && this.hasProviderKey('openai');
@@ -553,7 +600,7 @@ REGLAS MCP Y DE COMPORTAMIENTO:
           input: [
             {
               role: 'developer',
-              content: `${fullSystemPrompt}\n\nIMPORTANTE: Tu salida completa debe ser estrictamente un objeto JSON válido conforme al formato solicitado.`,
+              content: `${fullSystemPrompt}\n\nIMPORTANTE: Tu salida completa debe ser estrictamente un objeto JSON válido conforme al formato solicitado.\nRECUERDA: Aplica estrictamente el Manual de Comportamiento Global (POLÍTICAS) y usa ÚNICAMENTE datos verificados de file_search. Si piden explicar conceptos técnicos/académicos o practicar temas ajenos, devuelve "fuera_de_alcance": true.`,
             },
             ...input.recentHistory.map((m) => ({
               role: m.role,
@@ -565,13 +612,13 @@ REGLAS MCP Y DE COMPORTAMIENTO:
             {
               type: 'file_search',
               vector_store_ids: [input.vectorStoreId],
-              max_num_results: 6,
+              max_num_results: 8,
             },
           ],
           text: {
             format: { type: 'json_object' },
           },
-          temperature: 0.1,
+          temperature: 0.2,
         }),
         signal: AbortSignal.timeout(25_000),
       });
@@ -625,7 +672,7 @@ REGLAS MCP Y DE COMPORTAMIENTO:
         body: JSON.stringify({
           model: cleanModel,
           response_format: { type: 'json_object' },
-          temperature: 0.1,
+          temperature: 0.2,
           messages: [
             { role: 'system', content: fullSystemPrompt },
             ...input.recentHistory.map((m) => ({
@@ -743,6 +790,7 @@ REGLAS MCP Y DE COMPORTAMIENTO:
         'krakedev_academy',
         'aws_certifications',
         'ai_assistants_b2b',
+        'diplomado_ia_docencia',
       ];
       const detected = validProducts.includes(parsed.linea_detectada as ProductLineKey)
         ? (parsed.linea_detectada as ProductLineKey)
@@ -770,6 +818,31 @@ REGLAS MCP Y DE COMPORTAMIENTO:
         rawHandoffCat === 'SUPPORT_OR_FRICTION' || rawHandoffCat === 'SALES_REQUEST'
           ? rawHandoffCat
           : null;
+
+      const isOutOfScope = parsed.fuera_de_alcance === true;
+      const OUT_OF_SCOPE_REPLY =
+        'Por este medio solo puedo ayudarte con información sobre las certificaciones AWS, la escuela KrakeDev y las soluciones de Clear Minds.\n\n¿Te gustaría conocer alguno de nuestros programas o servicios? 😊';
+
+      if (isOutOfScope && !handoffCategory) {
+        return {
+          replyText: OUT_OF_SCOPE_REPLY,
+          detectedProductKey: detected,
+          intentLevel: 'BAJO',
+          intentJustification: String(
+            parsed.justificacion_intencion ||
+              'Consulta fuera del alcance comercial de Clear Minds / KrakeDev.',
+          ),
+          extractedFields: requiredFields.map((key) => ({
+            key,
+            value: 'Pendiente',
+            status: 'missing' as const,
+          })),
+          nextAction:
+            'Redirigir al usuario únicamente hacia los programas y servicios autorizados.',
+          handoffCategory: null,
+          mcpToolCalls: [],
+        };
+      }
 
       return {
         replyText: String(
@@ -885,11 +958,11 @@ Devuelve ÚNICAMENTE un JSON válido:
               {
                 type: 'file_search',
                 vector_store_ids: [input.vectorStoreId],
-                max_num_results: 6,
+                max_num_results: 8,
               },
             ],
             text: { format: { type: 'json_object' } },
-            temperature: 0.15,
+            temperature: 0.35,
           }),
           signal: AbortSignal.timeout(25_000),
         });
@@ -1160,5 +1233,134 @@ Devuelve ÚNICAMENTE un JSON válido:
       return fallback;
     }
     return generated;
+  }
+
+  /**
+   * Descarga una nota de voz desde `audioUrl` y la transcribe a español con OpenAI
+   * (`gpt-4o-mini-transcribe` / `whisper-1`) o failover a Gemini multimodal.
+   */
+  async transcribeAudioFromUrl(
+    audioUrl: string,
+    mimeTypeHint?: string,
+    apiKeyOverride?: string,
+  ): Promise<string | null> {
+    if (!/^https?:\/\//i.test(audioUrl)) {
+      this.logger.warn(`audioUrl inválida para transcripción: ${audioUrl}`);
+      return null;
+    }
+
+    let buffer: Buffer;
+    let detectedContentType = '';
+    try {
+      const mediaRes = await fetch(audioUrl, { signal: AbortSignal.timeout(12_000) });
+      if (!mediaRes.ok) {
+        this.logger.warn(`No se pudo descargar audio HTTP ${mediaRes.status}`);
+        return null;
+      }
+      detectedContentType = mediaRes.headers.get('content-type') || '';
+      buffer = Buffer.from(await mediaRes.arrayBuffer());
+    } catch (err) {
+      this.logger.warn(`Error descargando audio para transcribir: ${(err as Error).message}`);
+      return null;
+    }
+
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      this.logger.warn(`Tamaño de audio inválido (${buffer.length} bytes)`);
+      return null;
+    }
+
+    const cleanMime = (mimeTypeHint || detectedContentType || 'audio/ogg')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const ext = cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+      ? 'mp3'
+      : cleanMime.includes('mp4') || cleanMime.includes('m4a') || cleanMime.includes('aac')
+        ? 'm4a'
+        : cleanMime.includes('wav')
+          ? 'wav'
+          : cleanMime.includes('webm')
+            ? 'webm'
+            : 'ogg';
+
+    if (this.hasProviderKey('openai') || apiKeyOverride?.startsWith('sk-')) {
+      try {
+        const openAiKey = this.resolveApiKey(
+          'openai',
+          apiKeyOverride?.startsWith('sk-') ? apiKeyOverride : undefined,
+        );
+
+        for (const model of ['gpt-4o-mini-transcribe', 'whisper-1']) {
+          const form = new FormData();
+          form.append('file', new Blob([new Uint8Array(buffer)], { type: cleanMime }), `audio.${ext}`);
+          form.append('model', model);
+          form.append('language', 'es');
+
+          const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${openAiKey}` },
+            body: form,
+            signal: AbortSignal.timeout(20_000),
+          });
+
+          if (res.ok) {
+            const data = (await res.json()) as { text?: string };
+            const text = data.text?.trim() || '';
+            if (text) return text;
+            return null;
+          }
+
+          if (res.status !== 400 && res.status !== 404) {
+            this.logger.warn(`OpenAI STT (${model}) HTTP ${res.status}`);
+            break;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Error en OpenAI STT: ${(err as Error).message}`);
+      }
+    }
+
+    if (this.hasProviderKey('gemini')) {
+      try {
+        const geminiKey = this.resolveApiKey('gemini');
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.getDefaultModel('gemini').replace(/^models\//, '')}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: 'Transcribe exactamente este audio en español. Devuelve únicamente el texto transcrito, sin comentarios adicionales.',
+                  },
+                  {
+                    inlineData: {
+                      mimeType: cleanMime,
+                      data: buffer.toString('base64'),
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0, maxOutputTokens: 500 },
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+          return text || null;
+        }
+      } catch (err) {
+        this.logger.warn(`Error en Gemini STT fallback: ${(err as Error).message}`);
+      }
+    }
+
+    return null;
   }
 }

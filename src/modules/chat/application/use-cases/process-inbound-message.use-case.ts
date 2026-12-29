@@ -11,6 +11,7 @@ import { OpenAiRagService } from '../../../knowledge/application/services/openai
 import { LlmGatewayAdapter } from '../../infrastructure/adapters/llm-gateway.adapter';
 import {
   AdContextInput,
+  LlmTurnOutput,
   ProductLineKey,
   StructuredExtractionItem,
 } from '../../domain/interfaces/llm-gateway.port';
@@ -20,6 +21,7 @@ export interface InMemorySessionState {
   tenantSlug: string;
   status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED';
   activeProductKey: ProductLineKey | null;
+  lastIntentLevel?: 'ALTO' | 'MEDIO' | 'BAJO';
   adSummary?: string;
   broadcastContext?: string;
   incrementalSummary: string;
@@ -82,6 +84,83 @@ export class ProcessInboundMessageUseCase {
     return created;
   }
 
+  private async hydrateSessionFromSupabase(
+    session: InMemorySessionState,
+  ): Promise<void> {
+    if (session.history.length > 0) {
+      return;
+    }
+
+    try {
+      const conv = await this.prisma.conversation.findUnique({
+        where: { sessionId: session.sessionId },
+        include: {
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 12,
+          },
+          summaries: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+          lead: true,
+        },
+      });
+
+      if (!conv) {
+        return;
+      }
+
+      session.history = conv.messages
+        .slice()
+        .reverse()
+        .map((m) => ({
+          role:
+            m.senderType === 'CUSTOMER'
+              ? 'user'
+              : m.senderType === 'HUMAN'
+                ? 'human_agent'
+                : 'assistant',
+          content: m.content,
+          createdAt: m.createdAt.toISOString(),
+        }));
+      session.messagesCount = conv.messages.length;
+
+      if (conv.summaries[0]?.content) {
+        session.incrementalSummary = conv.summaries[0].content;
+      }
+
+      const validProductKeys: ProductLineKey[] = [
+        'custom_software',
+        'krakedev_academy',
+        'aws_certifications',
+        'ai_assistants_b2b',
+        'diplomado_ia_docencia',
+      ];
+      if (
+        !session.activeProductKey &&
+        conv.productLineId &&
+        validProductKeys.includes(conv.productLineId as ProductLineKey)
+      ) {
+        session.activeProductKey = conv.productLineId as ProductLineKey;
+      }
+
+      session.status =
+        conv.controlState === 'HUMAN_ACTIVE'
+          ? 'HUMAN_ACTIVE'
+          : conv.controlState === 'CLOSED'
+            ? 'CLOSED'
+            : 'AI_ACTIVE';
+
+      const dbIntent = conv.lead?.purchaseIntent?.toUpperCase();
+      if (dbIntent === 'ALTO' || dbIntent === 'MEDIO' || dbIntent === 'BAJO') {
+        session.lastIntentLevel = dbIntent;
+      }
+    } catch {
+      // Fallback cleanly to in-memory
+    }
+  }
+
   getSessionState(sessionId: string): InMemorySessionState {
     return this.getOrCreateMemorySession(sessionId);
   }
@@ -94,6 +173,199 @@ export class ProcessInboundMessageUseCase {
     }).format(new Date());
     const hour = Number(hourStr) % 24;
     return hour >= 8 && hour < 17;
+  }
+
+  private isPureGreetingMessage(message: string): boolean {
+    const normalized = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/(.)\1{2,}/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized) {
+      return true;
+    }
+
+    const commercialKeywords =
+      /\b(aws|krake\w*|cloud|architect|practitioner|diplomado\w*|docencia|docente\w*|profesor\w*|maestr\w*|movilis|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|navidad|naviden[oa]s?|matricula\w*|modulo\w*|horario\w*|temario\w*|syllabus|inscrib\w*|pagar|pago|reserva|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial|shopy|alfred|agente\w*|asistente\w*|automatiz\w*|chatbot\w*|b2b)\b/i;
+
+    if (commercialKeywords.test(normalized)) {
+      return false;
+    }
+
+    const words = normalized.split(' ');
+    if (words.length > 6) {
+      return false;
+    }
+
+    return /^(h?ol+[ai]*|hl|buen[ao]?s?(\s+(tardes?|noches?|dias?))?|wenas|bnas|buen\s+dia|saludos(\s+cordiales)?|hey|hi|hello|q\s*tal|que\s+(tal|mas)|como\s+estas|disculpa|una\s+consulta|info|informacion)(\s+(amigo|amiga|fidel|equipo|por\s+favor|porfa|xfavor|xfa|bro|estimad[oa]|como\s+estas|que\s+tal|q\s*tal|todo\s+bien|buen\s+dia|buenas\s+tardes|buenas\s+noches))*$/.test(
+      normalized,
+    );
+  }
+
+  private isShortAffirmationMessage(message: string): boolean {
+    const normalized = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/(.)\1{2,}/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized || normalized.split(' ').length > 5) {
+      return false;
+    }
+
+    return /^(si+|claro|dale|ok+|okay|listo|perfecto|por\s+favor|porfa|xfavor|xfa|explicame|cuentame|dime|por\s+supuesto|de\s+acuerdo|me\s+interesa)(\s+(por\s+favor|porfa|xfavor|xfa|explicame|cuentame|dime|claro|gracias|si+))*$/.test(
+      normalized,
+    );
+  }
+
+  private extractLastAssistantQuestion(
+    history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ): string | null {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].role === 'assistant') {
+        const matches = history[i].content.match(/[^.!?\n]*\?/g);
+        if (matches && matches.length > 0) {
+          return matches[matches.length - 1].trim();
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private isDirectEnrollmentOrPaymentIntent(message: string): boolean {
+    const norm = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (
+      /\bno\s+(me\s+)?(quiero|deseo|voy\s+a|quisiera)\s+(inscribir|matricular|pagar|comprar)/i.test(
+        norm,
+      )
+    ) {
+      return false;
+    }
+
+    return (
+      /\b(ya\s+)?(me\s+)?(quiero|deseo|voy\s+a|quisiera)\s+(inscribir\w*|matricular\w*|pagar|registrar\w*|comprar|reservar(\s+mi)?\s+cupo)\b/i.test(
+        norm,
+      ) ||
+      /\b(list[oa]\s+para\s+(inscribir\w*|matricular\w*|pagar)|quiero\s+hacer\s+el\s+pago|pasame\s+(los\s+)?datos\s+de\s+pago)\b/i.test(
+        norm,
+      )
+    );
+  }
+
+  private applySalesIntentRubric(
+    message: string,
+    session: InMemorySessionState,
+    llmOutput: LlmTurnOutput,
+    isPureGreeting: boolean,
+    answeredPendingQuestion: boolean,
+  ): void {
+    if (isPureGreeting) {
+      llmOutput.intentLevel = 'BAJO';
+      return;
+    }
+
+    const norm = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (
+      /\b(est[aá]\s+muy\s+caro|muy\s+caro|demasiado\s+caro|muy\s+costoso|fuera\s+de\s+mi\s+presupuesto)\b/i.test(
+        norm,
+      )
+    ) {
+      llmOutput.intentLevel = 'BAJO';
+      llmOutput.intentJustification =
+        'Objeción de precio ("está muy caro"): intención bajada a BAJO según rúbrica comercial.';
+      return;
+    }
+
+    if (
+      /\b(lo\s+voy\s+a\s+pensar|luego\s+te\s+aviso|te\s+aviso|lo\s+pienso|despues\s+te\s+confirmo)\b/i.test(
+        norm,
+      )
+    ) {
+      const preserved = session.lastIntentLevel || llmOutput.intentLevel;
+      llmOutput.intentLevel = preserved;
+      llmOutput.handoffCategory = llmOutput.handoffCategory || 'SALES_REQUEST';
+      if (!llmOutput.mcpToolCalls.some((t) => t.toolName === 'transferir_a_humano')) {
+        llmOutput.mcpToolCalls.push({
+          toolName: 'transferir_a_humano',
+          arguments: { reason: 'thinking_objection_advisor_followup' },
+        });
+      }
+      llmOutput.intentJustification = `Objeción "lo voy a pensar / te aviso": se mantiene intención ${preserved} y se escala a asesor.`;
+      return;
+    }
+
+    const words = norm
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const isPositiveInterest =
+      /\b(si\s+me\s+interesa|si\s+quiero|acepto|asesor|inscrib|matricul|pago|pagar|link|cuenta)\b/i.test(
+        norm,
+      );
+
+    if (
+      session.lastIntentLevel &&
+      !answeredPendingQuestion &&
+      !isPositiveInterest &&
+      words.length > 0 &&
+      words.length <= 2 &&
+      !message.includes('?')
+    ) {
+      if (session.lastIntentLevel === 'ALTO') {
+        llmOutput.intentLevel = 'MEDIO';
+        llmOutput.intentJustification =
+          'Respuesta corta tras interés ALTO: se reduce un nivel a MEDIO según rúbrica comercial.';
+      } else if (session.lastIntentLevel === 'MEDIO') {
+        llmOutput.intentLevel = 'BAJO';
+        llmOutput.intentJustification =
+          'Respuesta corta tras interés MEDIO: se reduce un nivel a BAJO según rúbrica comercial.';
+      }
+    }
+  }
+
+  private isOptOutMessage(message: string): boolean {
+    const norm = message
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!norm) {
+      return false;
+    }
+
+    if (
+      /^(stop|unsubscribe|baja|darme de baja|darse de baja|salir|cancelar suscripcion|cancelar mensajes)$/.test(
+        norm,
+      )
+    ) {
+      return true;
+    }
+
+    return /\b(no\s+(deseo|quiero)\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones|publicidad)|no\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones)|ya\s+no\s+(deseo|quiero)\s+(recibir\s+)?mas\s+(mensajes\w*|informacion)|no\s+me\s+(envien|manden|escriban)\s+mas(\s+mensajes\w*|\s+informacion)?|dejen\s+de\s+(escribir\w*|enviar\w*|mandar\w*|molestar\w*)|ya\s+no\s+me\s+(escriban|envien|manden)|dar(me)?\s+de\s+baja|eliminar\s+mi\s+(numero|contacto)|borren\s+mi\s+(numero|contacto))\b/.test(
+      norm,
+    );
   }
 
   private async buildAdSummary(
@@ -148,7 +420,9 @@ export class ProcessInboundMessageUseCase {
         where: { sessionId },
         data: {
           controlState: status,
-          ...(status === 'HUMAN_ACTIVE' ? { nextFollowUpAt: null } : {}),
+          ...(status === 'HUMAN_ACTIVE' || status === 'CLOSED'
+            ? { nextFollowUpAt: null }
+            : {}),
         },
       });
     } catch {
@@ -161,13 +435,17 @@ export class ProcessInboundMessageUseCase {
       message:
         status === 'HUMAN_ACTIVE'
           ? 'Modo Espejo activado (HUMAN_ACTIVE). Fidel escuchará en silencio sin responder al cliente.'
-          : 'Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.',
+          : status === 'CLOSED'
+            ? 'Sesión cerrada (CLOSED). Fidel no enviará más respuestas ni seguimientos al cliente.'
+            : 'Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.',
     };
   }
 
   async execute(params: {
     sessionId: string;
-    message: string;
+    message?: string;
+    audioUrl?: string;
+    audioMimeType?: string;
     provider: 'gemini' | 'openai';
     model: string;
     apiKey?: string;
@@ -192,6 +470,7 @@ export class ProcessInboundMessageUseCase {
       params.activeProductKey ?? null,
       resolvedTenantSlug,
     );
+    await this.hydrateSessionFromSupabase(session);
 
     if (params.activeProductKey && params.activeProductKey !== session.activeProductKey) {
       session.activeProductKey = params.activeProductKey;
@@ -201,6 +480,13 @@ export class ProcessInboundMessageUseCase {
       const summary = await this.buildAdSummary(params.adContext, params.apiKey, params.provider);
       if (summary) {
         session.adSummary = summary;
+        this.logger.log(
+          `[AdContext] session=${session.sessionId} sourceId=${params.adContext.sourceId || 'n/a'} summaryLen=${summary.length}`,
+        );
+      } else {
+        this.logger.warn(
+          `[AdContext] session=${session.sessionId} recibido sin texto útil (sourceId=${params.adContext.sourceId || 'n/a'})`,
+        );
       }
     }
 
@@ -208,16 +494,57 @@ export class ProcessInboundMessageUseCase {
       session.broadcastContext = params.broadcastContext.trim();
     }
 
+    let effectiveMessage = (params.message || '').trim();
+    let transcribedText: string | null = null;
+    if (!effectiveMessage && params.audioUrl?.trim()) {
+      transcribedText = await this.llmGateway.transcribeAudioFromUrl(
+        params.audioUrl.trim(),
+        params.audioMimeType,
+        params.apiKey,
+      );
+      if (transcribedText?.trim()) {
+        effectiveMessage = transcribedText.trim();
+      } else {
+        return {
+          sessionId: session.sessionId,
+          tenantSlug: resolvedTenantSlug,
+          tenantName: resolvedTenantSlug,
+          status: session.status,
+          transcribedText: null,
+          replyText:
+            'No pude escuchar bien tu nota de voz.\n\n¿Me podrías escribir tu consulta o enviarla de nuevo? 😊',
+          detectedProductKey: session.activeProductKey,
+          intentLevel: 'BAJO',
+          extractedFields: session.extractedFields,
+          handoffRequested: false,
+          handoffCategory: null,
+          mcpExecutions: [],
+        };
+      }
+    }
+
+    const previousMessages = session.history;
+    const isFirstInteraction = previousMessages.length === 0;
+    const lastPrevMsg =
+      previousMessages.length > 0
+        ? previousMessages[previousMessages.length - 1]
+        : null;
+    const hoursSinceLastMessage = lastPrevMsg
+      ? (Date.now() - new Date(lastPrevMsg.createdAt).getTime()) / (1000 * 60 * 60)
+      : null;
+
     const incomingRole = params.senderRole || 'user';
     session.history.push({
       role: incomingRole,
-      content: params.message,
+      content: effectiveMessage,
       createdAt: new Date().toISOString(),
     });
     session.messagesCount += 1;
 
-    if (session.status === 'HUMAN_ACTIVE' || incomingRole === 'human_agent') {
-      session.status = 'HUMAN_ACTIVE';
+    if (session.status === 'HUMAN_ACTIVE' || session.status === 'CLOSED' || incomingRole === 'human_agent') {
+      if (incomingRole === 'human_agent') {
+        session.status = 'HUMAN_ACTIVE';
+      }
       return {
         sessionId: session.sessionId,
         tenantSlug: resolvedTenantSlug,
@@ -230,11 +557,61 @@ export class ProcessInboundMessageUseCase {
         extractedFields: session.extractedFields,
         mcpExecutions: [],
         notice:
-          'Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.',
+          session.status === 'CLOSED'
+            ? 'Sesión cerrada por baja del usuario (CLOSED). Fidel no responderá automáticamente.'
+            : 'Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.',
       };
     }
 
     const tenantConfig = await this.crmService.getTenantConfig(resolvedTenantSlug);
+
+    if (incomingRole === 'user' && !params.trainingMode && this.isOptOutMessage(effectiveMessage)) {
+      const optOutReply =
+        'Entendido, hemos registrado tu solicitud y ya no recibirás más mensajes por este medio. ¡Que tengas un excelente día!';
+      session.status = 'CLOSED';
+      session.history.push({
+        role: 'assistant',
+        content: optOutReply,
+        createdAt: new Date().toISOString(),
+      });
+      session.messagesCount += 1;
+
+      await this.persistTurnInSupabase({
+        sessionId: session.sessionId,
+        tenantId: tenantConfig.tenant.id,
+        productKey: session.activeProductKey,
+        controlState: 'CLOSED',
+        userMessage: effectiveMessage,
+        aiReply: optOutReply,
+        intentLevel: 'BAJO',
+        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        extractedFields: session.extractedFields,
+        mcpExecutions: [],
+      });
+
+      return {
+        sessionId: session.sessionId,
+        tenantSlug: resolvedTenantSlug,
+        tenantName: tenantConfig.tenant.name,
+        status: session.status,
+        optedOut: true,
+        ...(transcribedText ? { transcribedText } : {}),
+        replyText: optOutReply,
+        detectedProductKey: session.activeProductKey,
+        previousProductKey: session.activeProductKey,
+        productSwitched: false,
+        intentLevel: 'BAJO',
+        intentJustification: 'Solicitud explícita de baja (opt-out) por parte del contacto.',
+        extractedFields: session.extractedFields,
+        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        handoffRequested: false,
+        handoffCategory: null,
+        withinBusinessHours: this.isWithinAdvisorHours(),
+        incrementalSummary: session.incrementalSummary,
+        summaryUpdated: false,
+        mcpExecutions: [],
+      };
+    }
     const isClearMinds = resolvedTenantSlug === 'clearminds';
 
     const allBrochuresContext = isClearMinds
@@ -279,12 +656,12 @@ export class ProcessInboundMessageUseCase {
           .join('\n');
 
     const knowledgeSection = useRagFirst
-      ? `LÍNEAS DE NEGOCIO PARA CLASIFICACIÓN CRM:\n${ragCatalogSummary || '- General'}\n\nFUENTE PRINCIPAL DE CONOCIMIENTO (RAG VECTOR STORE ACTIVO - ${ragInfo.readyDocumentsCount} documento(s)):\n- Usa OBLIGATORIAMENTE la herramienta file_search para consultar manuales de comportamiento de Fidel, productos, campañas, precios, fechas de inicio, horarios, temarios y promociones vigentes.\n- JERARQUÍA OBLIGATORIA: Ante cualquier diferencia de precios, fechas, horarios o promociones entre POLÍTICA Y REGLAS y los documentos recuperados por file_search (RAG), PREVALECEN SIEMPRE los documentos del RAG y las REGLAS APRENDIDAS activas.\n- No respondas usando suposiciones ni promociones viejas que no aparezcan activas en los documentos del RAG para la fecha actual (${todayEcuador}).\n- Si una promoción o dato consultado no aparece vigente en los documentos del RAG, dilo con honestidad y escala a un asesor humano.`
+      ? `LÍNEAS DE NEGOCIO PARA CLASIFICACIÓN CRM:\n${ragCatalogSummary || '- General'}\n\nFUENTE PRINCIPAL DE CONOCIMIENTO (RAG VECTOR STORE ACTIVO - ${ragInfo.readyDocumentsCount} documento(s)):\n- PASO 1: Aplica obligatoriamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS de arriba en tono, extensión, formato y flujo.\n- PASO 2: Identifica de qué producto o promoción trata la conversación y usa OBLIGATORIAMENTE file_search para extraer SOLO los datos reales de los documentos del RAG.\n- JERARQUÍA OBLIGATORIA: Ante cualquier diferencia de precios, fechas, horarios o promociones entre POLÍTICAS y los documentos recuperados por file_search (RAG), PREVALECEN SIEMPRE los documentos del RAG y las REGLAS APRENDIDAS activas.\n- PROHIBIDO responder con datos, precios, promociones o beneficios que NO aparezcan literalmente en los documentos recuperados para la fecha actual (${todayEcuador}).\n- Si una promoción o dato consultado no aparece vigente en los documentos del RAG, dilo con honestidad y escala a un asesor humano.`
       : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`;
 
     const systemPrompt =
       params.customSystemPrompt?.trim() ||
-      `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador} — úsala para validar si una promoción o fecha de inicio está vigente.\nTONO: ${tenantConfig.tenant.tone}\nPOLÍTICA Y REGLAS DE LA EMPRESA:\n${tenantConfig.tenant.globalRules}\n\nREGLA OBLIGATORIA DE FIDELIDAD DE DATOS:\n- Obedece estrictamente los datos confirmados en los documentos del RAG (file_search), CATÁLOGO / CONOCIMIENTO y REGLAS APRENDIDAS.\n- NUNCA inventes fechas de inicio, duraciones, horarios, precios, promociones, descuentos, cuentas bancarias, links de pago ni inclusión de vouchers.\n\n${knowledgeSection}${activeRulesBlock}`;
+      `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador} — úsala para validar si una promoción o fecha de inicio está vigente.\nTONO: ${tenantConfig.tenant.tone}\n\nMANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS (OBLIGATORIO EN CADA RESPUESTA):\n${tenantConfig.tenant.globalRules}\n\nREGLA OBLIGATORIA DE FIDELIDAD DE DATOS:\n- Obedece estrictamente los datos confirmados en los documentos del RAG (file_search), CATÁLOGO / CONOCIMIENTO y REGLAS APRENDIDAS.\n- NUNCA inventes fechas de inicio, duraciones, horarios, precios, promociones, descuentos, cuentas bancarias, links de pago ni inclusión de vouchers.\n\n${knowledgeSection}${activeRulesBlock}`;
 
     const recentHistory = session.history
       .slice(-8, -1)
@@ -301,7 +678,7 @@ export class ProcessInboundMessageUseCase {
         systemPrompt,
         vectorStoreId: useRagFirst ? ragInfo.vectorStoreId : null,
         recentHistory,
-        userMessage: params.message,
+        userMessage: effectiveMessage,
       });
 
       let savedRule: Record<string, unknown> | null = null;
@@ -310,7 +687,7 @@ export class ProcessInboundMessageUseCase {
           const created = await this.crmService.createTrainingRule(resolvedTenantSlug, {
             instruction: trainingOut.learnedRule.instruction,
             category: trainingOut.learnedRule.category,
-            sourceFeedback: params.message,
+            sourceFeedback: effectiveMessage,
             createdByName: params.trainerName || 'Entrenador',
           });
           savedRule = created.rule as unknown as Record<string, unknown>;
@@ -330,7 +707,7 @@ export class ProcessInboundMessageUseCase {
         tenantId: tenantConfig.tenant.id,
         productKey: session.activeProductKey,
         controlState: session.status,
-        userMessage: params.message,
+        userMessage: effectiveMessage,
         aiReply: trainingOut.reply,
         intentLevel: 'MEDIO',
         nextAction: 'Continuar roleplay / entrenamiento',
@@ -357,6 +734,20 @@ export class ProcessInboundMessageUseCase {
       };
     }
 
+    const hasPriorCommercialContext = Boolean(
+      session.activeProductKey ||
+        session.adSummary ||
+        session.broadcastContext ||
+        params.broadcastContext?.trim(),
+    );
+    const isPureGreetingWithoutContext =
+      !hasPriorCommercialContext && this.isPureGreetingMessage(effectiveMessage);
+    const effectiveUseRagFirst = useRagFirst && !isPureGreetingWithoutContext;
+    const pendingQuestionAnswered =
+      !isPureGreetingWithoutContext && this.isShortAffirmationMessage(effectiveMessage)
+        ? this.extractLastAssistantQuestion(recentHistory)
+        : null;
+
     const llmOutput = await this.llmGateway.generateCommercialTurn({
       provider: params.provider,
       model: params.model,
@@ -367,33 +758,67 @@ export class ProcessInboundMessageUseCase {
       incrementalSummary: session.incrementalSummary,
       adSummary: session.adSummary,
       broadcastContext: params.broadcastContext?.trim() || session.broadcastContext,
-      vectorStoreId: useRagFirst ? ragInfo.vectorStoreId : null,
-      useRagFirst,
+      vectorStoreId: effectiveUseRagFirst ? ragInfo.vectorStoreId : null,
+      useRagFirst: effectiveUseRagFirst,
+      isFirstInteraction,
+      hoursSinceLastMessage,
+      isPureGreetingWithoutContext,
+      pendingQuestionAnswered,
+      previousIntentLevel: session.lastIntentLevel ?? null,
       recentHistory,
-      userMessage: params.message,
+      userMessage: effectiveMessage,
     });
+
+    this.applySalesIntentRubric(
+      effectiveMessage,
+      session,
+      llmOutput,
+      isPureGreetingWithoutContext,
+      Boolean(pendingQuestionAnswered),
+    );
 
     const previousProductKey = session.activeProductKey;
     const productSwitched =
-      previousProductKey !== null && llmOutput.detectedProductKey !== previousProductKey;
-    session.activeProductKey = llmOutput.detectedProductKey;
-    if (llmOutput.extractedFields.length > 0) {
-      session.extractedFields = llmOutput.extractedFields;
-    } else if (llmOutput.detectedProductKey) {
-      const detectedResource = CLEARMINDS_MCP_RESOURCES.find(
-        (r: McpResourceDefinition) => r.productKey === llmOutput.detectedProductKey,
-      );
-      session.extractedFields = detectedResource
-        ? detectedResource.requiredFields.map((key: string) => ({
-            key,
-            value: 'Pendiente',
-            status: 'missing' as const,
-          }))
-        : [];
+      !isPureGreetingWithoutContext &&
+      previousProductKey !== null &&
+      llmOutput.detectedProductKey !== previousProductKey;
+    if (isPureGreetingWithoutContext) {
+      session.activeProductKey = null;
+      session.extractedFields = [];
+    } else {
+      session.activeProductKey = llmOutput.detectedProductKey;
+      if (llmOutput.extractedFields.length > 0) {
+        session.extractedFields = llmOutput.extractedFields;
+      } else if (llmOutput.detectedProductKey) {
+        const detectedResource = CLEARMINDS_MCP_RESOURCES.find(
+          (r: McpResourceDefinition) => r.productKey === llmOutput.detectedProductKey,
+        );
+        session.extractedFields = detectedResource
+          ? detectedResource.requiredFields.map((key: string) => ({
+              key,
+              value: 'Pendiente',
+              status: 'missing' as const,
+            }))
+          : [];
+      }
     }
 
     const mcpExecutions: McpToolExecutionResult[] = [];
     let handoffRequested = false;
+
+    const alreadyHasHandoff = llmOutput.mcpToolCalls.some(
+      (t) => t.toolName === 'transferir_a_humano',
+    );
+    if (this.isDirectEnrollmentOrPaymentIntent(effectiveMessage) && !alreadyHasHandoff) {
+      llmOutput.mcpToolCalls.push({
+        toolName: 'transferir_a_humano',
+        arguments: { reason: 'direct_enrollment_intent' },
+      });
+      llmOutput.handoffCategory = 'SALES_REQUEST';
+      llmOutput.intentLevel = 'ALTO';
+      llmOutput.replyText =
+        '¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝';
+    }
 
     for (const toolCall of llmOutput.mcpToolCalls) {
       const execResult = await this.mcpRegistry.executeTool(toolCall.toolName, {
@@ -407,6 +832,8 @@ export class ProcessInboundMessageUseCase {
         handoffRequested = true;
       }
     }
+
+    session.lastIntentLevel = llmOutput.intentLevel;
 
     const withinBusinessHours = this.isWithinAdvisorHours();
     if (handoffRequested && !withinBusinessHours) {
@@ -447,7 +874,7 @@ export class ProcessInboundMessageUseCase {
       tenantId: tenantConfig.tenant.id,
       productKey: session.activeProductKey,
       controlState: session.status,
-      userMessage: params.message,
+      userMessage: effectiveMessage,
       aiReply: llmOutput.replyText,
       intentLevel: llmOutput.intentLevel,
       nextAction: llmOutput.nextAction,
@@ -473,6 +900,7 @@ export class ProcessInboundMessageUseCase {
       tenantSlug: resolvedTenantSlug,
       tenantName: tenantConfig.tenant.name,
       status: session.status,
+      ...(transcribedText ? { transcribedText } : {}),
       replyText: llmOutput.replyText,
       detectedProductKey: session.activeProductKey,
       previousProductKey,
@@ -517,8 +945,8 @@ export class ProcessInboundMessageUseCase {
         : null;
 
       const now = new Date();
-      const firstFollowUpAt =
-        data.controlState === 'AI_ACTIVE' ? new Date(now.getTime() + 15 * 60_000) : null;
+      // Seguimientos automáticos por inactividad deshabilitados por solicitud comercial.
+      const firstFollowUpAt = null;
 
       const conversation = await this.prisma.conversation.upsert({
         where: { sessionId: data.sessionId },
@@ -622,7 +1050,7 @@ export class ProcessInboundMessageUseCase {
       timeZone: 'America/Guayaquil',
     }).format(new Date());
 
-    const systemPrompt = `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador}\nTONO: ${tenantConfig.tenant.tone}\nPOLÍTICA Y REGLAS DE LA EMPRESA:\n${tenantConfig.tenant.globalRules}\n\n${useRagFirst ? 'Usa file_search (RAG Vector Store) como fuente principal de conocimiento.' : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`}${activeRulesBlock}`;
+    const systemPrompt = `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador}\nTONO: ${tenantConfig.tenant.tone}\n\nMANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS (OBLIGATORIO EN CADA RESPUESTA):\n${tenantConfig.tenant.globalRules}\n\n${useRagFirst ? 'Usa file_search (RAG Vector Store) para consultar únicamente datos de productos, promociones, precios y condiciones de la conversación.' : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`}${activeRulesBlock}`;
 
     const recentHistory = (params.history || []).slice(-12).map((h) => ({
       role: (h.role === 'fidel' ? 'assistant' : 'user') as 'user' | 'assistant',
