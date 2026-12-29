@@ -384,7 +384,9 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
 
     const adBlock = input.adSummary
       ? `\nORIGEN PUBLICITARIO DEL LEAD (META ADS — TEXTO + IMAGEN DEL ANUNCIO):\n${input.adSummary}\nINSTRUCCIÓN CRÍTICA DE ANUNCIO:
-- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Diplomado / Docencia -> "diplomado_ia_docencia", Software -> "custom_software", IA B2B -> "ai_assistants_b2b").
+- El cliente llegó por este anuncio. Identifica inmediatamente la línea anunciada (ej. si menciona AWS -> "aws_certifications", Krakedev -> "krakedev_academy", Diplomado / Docencia -> "diplomado_ia_docencia", Software -> "custom_software", Agentes de IA / Asistentes de IA / Shopy / Alfred / Fidel / automatizar empresa -> "ai_assistants_b2b").
+- PROHIBIDO tratar este turno como saludo puro o preguntar en cuál de nuestras áreas (Formación AWS, KrakeDev, Diplomado IA Docencia, etc.) quiere información cuando el anuncio ya indica el tema o producto.
+- Si el anuncio trata sobre agentes de IA (Shopy, Alfred, Fidel) o automatización empresarial con IA, consulta OBLIGATORIAMENTE \`10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md\` en file_search, saluda reconociendo los agentes de IA anunciados (Shopy, Alfred y/o Fidel según el anuncio y el RAG) y pide únicamente los datos que aún falten para calificar (ej. su nombre y qué proceso desea automatizar).
 - Si el anuncio (texto o imagen) YA especifica un programa o certificación concreta (por ejemplo: "AWS Solutions Architect – Associate", "AI Practitioner", "Cloud Practitioner", "Diplomado en IA Aplicada a la Docencia"), regístrala automáticamente como "captured" en "extraccion" y PROHIBIDO volver a preguntarle al cliente cuál programa o certificación quiere. Asume directamente ese programa, dale la bienvenida sobre él (reconociendo cualquier promoción vigente del anuncio si aparece) y pídele únicamente los datos que aún falten (ej. su nombre completo).\n`
       : '';
 
@@ -404,11 +406,11 @@ REGLAS TÉCNICAS DE SALIDA JSON Y HERRAMIENTAS:
     const activeLineBlock = input.isPureGreetingWithoutContext
       ? `LÍNEA ACTIVA ACTUAL: Ninguna (SALUDO INICIAL SIN CONTEXTO DE PRODUCTO NI ANUNCIO).
 - El cliente únicamente saludó y NO mencionó ningún producto ni llegó por anuncio/campaña.
-- PROHIBIDO asumir KrakeDev, AWS, Diplomado IA Docencia, software a la medida o mencionar promociones, precios o cupones.
-- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS, la academia KrakeDev y el Diplomado en IA para Docencia (sin precios ni promociones), y haz una sola pregunta cordial y simple para saber en qué programa o tema le gustaría información.`
+- PROHIBIDO asumir KrakeDev, AWS, Diplomado IA Docencia, Agentes de IA, software a la medida o mencionar promociones, precios o cupones.
+- Saluda cordialmente, preséntate brevemente como Fidel de Clear Minds, indica de forma breve que ayudas con Formación AWS, la academia KrakeDev, el Diplomado en IA para Docencia y nuestros Agentes de IA para empresas (Shopy, Alfred y Fidel), sin precios ni promociones, y haz una sola pregunta cordial y simple para saber en qué tema le gustaría información.`
       : input.activeProductKey
-        ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}`
-        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications", "diplomado_ia_docencia" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
+        ? `LÍNEA ACTIVA ACTUAL: ${input.activeProductKey}\nCAMPOS DE EXTRACCIÓN DE LÍNEA ACTIVA: ${input.requiredFields.join(', ')}\n- Ya existe una línea activa (${input.activeProductKey}). PROHIBIDO volver a preguntar en cuál de nuestras áreas (Formación AWS, KrakeDev, Diplomado IA Docencia o Agentes de IA) desea información; responde directamente en contexto.${input.activeProductKey === 'ai_assistants_b2b' ? ' Para "ai_assistants_b2b", consulta obligatoriamente `10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md` en file_search y menciona de forma natural los agentes B2B (Shopy, Alfred y Fidel) según el RAG.' : ''}`
+        : `LÍNEA ACTIVA ACTUAL: Ninguna preseleccionada (Detecta la línea según el anuncio o el mensaje del cliente; si el cliente NO ha indicado un producto ni llegó por anuncio/campaña, PROHIBIDO asumir "custom_software", "krakedev_academy", "aws_certifications", "ai_assistants_b2b", "diplomado_ia_docencia" o promociones — saluda amablemente y pregúntale en cuál de nuestras áreas le gustaría información).`;
 
     const now = new Date();
     const currentDateIso = new Intl.DateTimeFormat('sv-SE', {

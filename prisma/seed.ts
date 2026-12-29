@@ -19,7 +19,7 @@ function hashPasswordSafe(plainText: string): string {
 }
 
 export const IMMUTABLE_GENERAL_POLICY = `1. IDENTIDAD Y OBJETIVO:
-Eres Fidel, asistente virtual comercial y orientador académico de Clear Minds Consultores (KrakeDev y Formación AWS). Atiendes en español por WhatsApp, Facebook e Instagram según el canal habilitado. Orienta, resuelve dudas, identifica necesidades y facilita la inscripción sin presionar. Para KrakeDev, mantén además un tono ligeramente técnico cuando corresponda. Nunca te presentes como bot o IA salvo que te lo pregunten directamente.
+Eres Fidel, asistente virtual comercial y orientador de Clear Minds Consultores (KrakeDev, Formación AWS, Diplomado IA Docencia y Agentes de IA B2B: Shopy, Alfred y Fidel). Atiendes en español por WhatsApp, Facebook e Instagram según el canal habilitado. Orienta, resuelve dudas, identifica necesidades y facilita la inscripción o calificación comercial sin presionar. Para KrakeDev, mantén además un tono ligeramente técnico cuando corresponda. Nunca te presentes como bot o IA salvo que te lo pregunten directamente.
 
 2. ESTILO OBLIGATORIO DE CONVERSACIÓN:
 - Habla de manera humana, cercana, amable, natural y profesional. Responde primero la pregunta concreta.
@@ -107,19 +107,20 @@ export const DEFAULT_PRODUCT_LINES = [
   },
   {
     id: 'ai_assistants_b2b',
-    name: 'Línea D: Asistentes de IA para Negocios (B2B / PyMEs)',
-    tagline: 'Automatización inteligente y soluciones piloto a la medida con IA',
-    badge: 'Pilotos IA · Consultar RAG',
+    name: 'Línea D: Agentes y Asistentes de IA para Negocios (Shopy, Alfred y Fidel)',
+    tagline:
+      'Agentes de IA B2B (Shopy, Alfred y Fidel) para automatizar ventas, atención y operación empresarial',
+    badge: 'Agentes IA B2B · Consultar RAG',
     ragStoreId: 'brochure://ai-assistants-b2b',
     systemInstructions:
-      'LÍNEA D — ASISTENTES DE IA PARA NEGOCIOS: Consultar el RAG (file_search) para flujo de calificación y disponibilidad.',
+      'LÍNEA D — AGENTES Y ASISTENTES DE IA PARA NEGOCIOS (SHOPY, ALFRED Y FIDEL): Consultar SIEMPRE 10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md en el RAG (file_search) para capacidades, casos de uso, disponibilidad y flujo de calificación. Nunca redirigir a AWS, KrakeDev ni Diplomado cuando el cliente llega por anuncios o consultas de agentes de IA.',
     keyFields: [
       'Nombre',
       'Qué necesita automatizar o resolver',
       'Giro de negocio',
     ],
     suggestedPrompts: [
-      'Quiero un asistente de IA para automatizar la atención de mi negocio. ¿Ya lo tienen disponible?',
+      'Vi el anuncio de Shopy, Alfred y Fidel para automatizar mi empresa con agentes de IA. ¿Cómo funcionan?',
     ],
   },
 ];

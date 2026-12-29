@@ -190,7 +190,7 @@ export class ProcessInboundMessageUseCase {
     }
 
     const commercialKeywords =
-      /\b(aws|krake\w*|cloud|architect|practitioner|diplomado\w*|docencia|docente\w*|profesor\w*|maestr\w*|movilis|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|navidad|naviden[oa]s?|matricula\w*|modulo\w*|horario\w*|temario\w*|syllabus|inscrib\w*|pagar|pago|reserva|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial)\b/i;
+      /\b(aws|krake\w*|cloud|architect|practitioner|diplomado\w*|docencia|docente\w*|profesor\w*|maestr\w*|movilis|software|curso\w*|certificacion\w*|programa\w*|precio\w*|costo\w*|valor\w*|promo\w*|descuento\w*|cupon\w*|navidad|naviden[oa]s?|matricula\w*|modulo\w*|horario\w*|temario\w*|syllabus|inscrib\w*|pagar|pago|reserva|empleo|campus|beca\w*|grupo\w*|asesor\w*|cita\w*|reunion\w*|ia|inteligencia\s+artificial|shopy|alfred|agente\w*|asistente\w*|automatiz\w*|chatbot\w*|b2b)\b/i;
 
     if (commercialKeywords.test(normalized)) {
       return false;
@@ -480,6 +480,13 @@ export class ProcessInboundMessageUseCase {
       const summary = await this.buildAdSummary(params.adContext, params.apiKey, params.provider);
       if (summary) {
         session.adSummary = summary;
+        this.logger.log(
+          `[AdContext] session=${session.sessionId} sourceId=${params.adContext.sourceId || 'n/a'} summaryLen=${summary.length}`,
+        );
+      } else {
+        this.logger.warn(
+          `[AdContext] session=${session.sessionId} recibido sin texto útil (sourceId=${params.adContext.sourceId || 'n/a'})`,
+        );
       }
     }
 

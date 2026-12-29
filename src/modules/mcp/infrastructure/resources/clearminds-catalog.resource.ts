@@ -52,9 +52,9 @@ export const CLEARMINDS_MCP_RESOURCES: McpResourceDefinition[] = [
   },
   {
     uri: "brochure://ai-assistants-b2b",
-    name: "Línea D: Asistentes de IA para Negocios (B2B / PyMEs)",
+    name: "Línea D: Agentes y Asistentes de IA para Negocios (Shopy, Alfred y Fidel)",
     description:
-      "Automatización inteligente y soluciones piloto con IA para negocios. Consultar documentos vigentes del RAG.",
+      "Agentes de IA B2B (Shopy, Alfred y Fidel) para automatizar ventas, atención al cliente y operación empresarial. Consultar 10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md en el RAG.",
     mimeType: "text/markdown",
     productKey: "ai_assistants_b2b",
     requiredFields: [
@@ -62,8 +62,9 @@ export const CLEARMINDS_MCP_RESOURCES: McpResourceDefinition[] = [
       "Qué necesita automatizar o resolver",
       "Giro de negocio",
     ],
-    content: `# LÍNEA D: ASISTENTES DE IA PARA NEGOCIOS (B2B / PYMES)
-- Consultar siempre el RAG (file_search) para detalles vigentes, flujo de calificación y políticas de disponibilidad.`,
+    content: `# LÍNEA D: AGENTES Y ASISTENTES DE IA PARA NEGOCIOS (SHOPY, ALFRED Y FIDEL)
+- Productos principales: agentes de IA B2B **Shopy**, **Alfred** y **Fidel** para automatización empresarial.
+- Consultar SIEMPRE el documento \`10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md\` en el RAG (file_search) para capacidades, disponibilidad, casos de uso y flujo de calificación vigentes.`,
   },
   {
     uri: "brochure://diplomado-ia-docencia",
@@ -109,6 +110,7 @@ export const CLEARMINDS_MCP_TOOLS: McpToolDefinition[] = [
             "krakedev_academy",
             "aws_certifications",
             "ai_assistants_b2b",
+            "diplomado_ia_docencia",
           ],
         },
         scheduledAt: {
@@ -139,6 +141,7 @@ export const CLEARMINDS_MCP_TOOLS: McpToolDefinition[] = [
             "krakedev_academy",
             "aws_certifications",
             "ai_assistants_b2b",
+            "diplomado_ia_docencia",
           ],
         },
         intentLevel: {

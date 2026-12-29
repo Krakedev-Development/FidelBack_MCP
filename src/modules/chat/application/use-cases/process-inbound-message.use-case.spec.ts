@@ -442,4 +442,162 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
     });
     expect(expensiveRes.intentLevel).toBe('BAJO');
   });
+
+  it('keeps RAG enabled and injects AI agents ad instructions (Shopy, Alfred, Fidel) when arriving from a Facebook ad with a generic greeting', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    await useCase.execute({
+      sessionId: 'sess-ai-ad-1',
+      message: '¡Hola! Quiero más información',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      adContext: {
+        sourceId: '120253106318150693',
+        headline: 'Automatiza tu empresa con agentes de IA',
+        body: 'Conoce a Shopy, Alfred y Fidel, nuestros nuevos agentes de IA que llegan para potenciar tu negocio.',
+        welcomeText: 'Te damos la bienvenida. Completa el siguiente formulario para registrarte.',
+      },
+    });
+
+    expect(capturedInputs).toHaveLength(1);
+    expect(capturedInputs[0].isPureGreetingWithoutContext).toBe(false);
+    expect(capturedInputs[0].useRagFirst).toBe(true);
+    expect(capturedInputs[0].vectorStoreId).toBe('vs_test_123');
+    expect(capturedInputs[0].adSummary).toContain('Shopy, Alfred y Fidel');
+    expect(capturedInputs[0].adSummary).not.toContain('Completa el siguiente formulario');
+
+    const sentPrompts: string[] = [];
+    jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      sentPrompts.push(body.messages?.[0]?.content || '');
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  respuesta_chat: '¡Hola! Soy Fidel de Clear Minds. Con gusto te cuento sobre Shopy, Alfred y Fidel.',
+                  linea_detectada: 'ai_assistants_b2b',
+                  intencion: 'MEDIO',
+                  extraccion: [],
+                  siguiente_accion: 'Preguntar nombre y qué desea automatizar',
+                  fuera_de_alcance: false,
+                  motivo_escalamiento: null,
+                  mcp_tool_calls: [],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        }),
+      } as unknown as Response;
+    });
+
+    const configService = {
+      get: jest.fn((key: string) => (key === 'OPENAI_API_KEY' ? 'test-key' : '')),
+    } as unknown as ConfigService<EnvironmentVariables, true>;
+    const adapter = new LlmGatewayAdapter(configService);
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: null,
+      requiredFields: [],
+      incrementalSummary: '',
+      adSummary: capturedInputs[0].adSummary,
+      isFirstInteraction: true,
+      hoursSinceLastMessage: null,
+      isPureGreetingWithoutContext: false,
+      recentHistory: [],
+      userMessage: '¡Hola! Quiero más información',
+    });
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: 'ai_assistants_b2b',
+      requiredFields: ['Nombre', 'Qué necesita automatizar o resolver', 'Giro de negocio'],
+      incrementalSummary: '',
+      isFirstInteraction: false,
+      hoursSinceLastMessage: 0.02,
+      isPureGreetingWithoutContext: false,
+      recentHistory: [],
+      userMessage: 'Hola',
+    });
+
+    expect(sentPrompts[0]).toContain('10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md');
+    expect(sentPrompts[0]).toContain('PROHIBIDO tratar este turno como saludo puro');
+    expect(sentPrompts[1]).toContain('PROHIBIDO volver a preguntar en cuál de nuestras áreas');
+    expect(sentPrompts[1]).toContain('10_Agentes_IA_B2B_Fidel_Shopy_Alfred_V1.0.md');
+  });
+
+  it('includes AI Agents (Shopy, Alfred y Fidel) in bare greeting onboarding prompt and recognizes agent keywords', async () => {
+    const { useCase, capturedInputs } = createDeps();
+
+    await useCase.execute({
+      sessionId: 'sess-shopy-1',
+      message: 'Hola info de Shopy y Alfred',
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+    });
+
+    expect(capturedInputs[0].isPureGreetingWithoutContext).toBe(false);
+    expect(capturedInputs[0].useRagFirst).toBe(true);
+
+    const sentPrompts: string[] = [];
+    jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      sentPrompts.push(body.messages?.[0]?.content || '');
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  respuesta_chat: 'Hola',
+                  linea_detectada: 'ai_assistants_b2b',
+                  intencion: 'BAJO',
+                  extraccion: [],
+                  siguiente_accion: 'Preguntar',
+                  fuera_de_alcance: false,
+                  motivo_escalamiento: null,
+                  mcp_tool_calls: [],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        }),
+      } as unknown as Response;
+    });
+
+    const configService = {
+      get: jest.fn((key: string) => (key === 'OPENAI_API_KEY' ? 'test-key' : '')),
+    } as unknown as ConfigService<EnvironmentVariables, true>;
+    const adapter = new LlmGatewayAdapter(configService);
+
+    await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE',
+      activeProductKey: null,
+      requiredFields: [],
+      incrementalSummary: '',
+      isFirstInteraction: true,
+      hoursSinceLastMessage: null,
+      isPureGreetingWithoutContext: true,
+      recentHistory: [],
+      userMessage: 'Hola',
+    });
+
+    expect(sentPrompts[0]).toContain('Agentes de IA para empresas (Shopy, Alfred y Fidel)');
+  });
 });
