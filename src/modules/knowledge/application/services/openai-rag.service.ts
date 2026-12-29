@@ -3,11 +3,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { extname } from 'path';
-import { EnvironmentVariables } from '../../../../context/config/app.config';
-import { PrismaService } from '../../../../context/database/prisma.service';
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { extname } from "path";
+import { EnvironmentVariables } from "../../../../context/config/app.config";
+import { PrismaService } from "../../../../context/database/prisma.service";
 
 export interface UploadedRagFile {
   originalname: string;
@@ -16,8 +16,14 @@ export interface UploadedRagFile {
   buffer: Buffer;
 }
 
-const ALLOWED_EXTENSIONS = new Set(['.pdf', '.txt', '.md', '.docx', '.json']);
-const VALID_CATEGORIES = new Set(['MANUAL', 'PRODUCT', 'CAMPAIGN', 'PROMOTION', 'GENERAL']);
+const ALLOWED_EXTENSIONS = new Set([".pdf", ".txt", ".md", ".docx", ".json"]);
+const VALID_CATEGORIES = new Set([
+  "MANUAL",
+  "PRODUCT",
+  "CAMPAIGN",
+  "PROMOTION",
+  "GENERAL",
+]);
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
 
 @Injectable()
@@ -30,18 +36,20 @@ export class OpenAiRagService {
   ) {}
 
   private getOpenAiKey(): string {
-    const key = this.configService.get('OPENAI_API_KEY', { infer: true })?.trim();
+    const key = this.configService
+      .get("OPENAI_API_KEY", { infer: true })
+      ?.trim();
     if (!key) {
       throw new BadRequestException(
-        'No se configuró OPENAI_API_KEY en el servidor para gestionar el RAG.',
+        "No se configuró OPENAI_API_KEY en el servidor para gestionar el RAG.",
       );
     }
     return key;
   }
 
   private normalizeCategory(raw?: string): string {
-    const upper = (raw || 'GENERAL').trim().toUpperCase();
-    return VALID_CATEGORIES.has(upper) ? upper : 'GENERAL';
+    const upper = (raw || "GENERAL").trim().toUpperCase();
+    return VALID_CATEGORIES.has(upper) ? upper : "GENERAL";
   }
 
   private async fetchOpenAiJson<T>(
@@ -50,7 +58,7 @@ export class OpenAiRagService {
   ): Promise<{ ok: boolean; status: number; data: T; rawText: string }> {
     const apiKey = this.getOpenAiKey();
     const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${apiKey}`);
+    headers.set("Authorization", `Bearer ${apiKey}`);
 
     const res = await fetch(`https://api.openai.com/v1${path}`, {
       ...init,
@@ -80,11 +88,16 @@ export class OpenAiRagService {
     }
 
     if (tenant.openaiVectorStoreId?.trim()) {
-      return { tenantId: tenant.id, vectorStoreId: tenant.openaiVectorStoreId.trim() };
+      return {
+        tenantId: tenant.id,
+        vectorStoreId: tenant.openaiVectorStoreId.trim(),
+      };
     }
 
-    const envStoreId = this.configService.get('OPENAI_VECTOR_STORE_ID', { infer: true })?.trim();
-    if (envStoreId && tenant.slug === 'clearminds') {
+    const envStoreId = this.configService
+      .get("OPENAI_VECTOR_STORE_ID", { infer: true })
+      ?.trim();
+    if (envStoreId && tenant.slug === "clearminds") {
       await this.prisma.tenant.update({
         where: { id: tenant.id },
         data: { openaiVectorStoreId: envStoreId },
@@ -92,13 +105,16 @@ export class OpenAiRagService {
       return { tenantId: tenant.id, vectorStoreId: envStoreId };
     }
 
-    const created = await this.fetchOpenAiJson<{ id?: string }>('/vector_stores', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: `fidel-${tenant.slug}`,
-      }),
-    });
+    const created = await this.fetchOpenAiJson<{ id?: string }>(
+      "/vector_stores",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: `fidel-${tenant.slug}`,
+        }),
+      },
+    );
 
     if (!created.ok || !created.data?.id) {
       throw new BadRequestException(
@@ -111,23 +127,26 @@ export class OpenAiRagService {
       data: { openaiVectorStoreId: created.data.id },
     });
 
-    this.logger.log(`Vector Store OpenAI creado para ${tenant.slug}: ${created.data.id}`);
+    this.logger.log(
+      `Vector Store OpenAI creado para ${tenant.slug}: ${created.data.id}`,
+    );
     return { tenantId: tenant.id, vectorStoreId: created.data.id };
   }
 
   private async syncOpenAiFileStatus(
     vectorStoreId: string,
     openaiFileId: string,
-  ): Promise<'PROCESSING' | 'READY' | 'FAILED'> {
+  ): Promise<"PROCESSING" | "READY" | "FAILED"> {
     const res = await this.fetchOpenAiJson<{ status?: string }>(
       `/vector_stores/${encodeURIComponent(vectorStoreId)}/files/${encodeURIComponent(openaiFileId)}`,
-      { method: 'GET', signal: AbortSignal.timeout(5_000) },
+      { method: "GET", signal: AbortSignal.timeout(5_000) },
     );
 
-    if (!res.ok) return 'PROCESSING';
-    if (res.data?.status === 'completed') return 'READY';
-    if (res.data?.status === 'failed' || res.data?.status === 'cancelled') return 'FAILED';
-    return 'PROCESSING';
+    if (!res.ok) return "PROCESSING";
+    if (res.data?.status === "completed") return "READY";
+    if (res.data?.status === "failed" || res.data?.status === "cancelled")
+      return "FAILED";
+    return "PROCESSING";
   }
 
   async getActiveVectorStoreInfo(
@@ -142,31 +161,38 @@ export class OpenAiRagService {
         return { vectorStoreId: null, readyDocumentsCount: 0 };
       }
 
-      const envStoreId = this.configService.get('OPENAI_VECTOR_STORE_ID', { infer: true })?.trim();
+      const envStoreId = this.configService
+        .get("OPENAI_VECTOR_STORE_ID", { infer: true })
+        ?.trim();
       const vectorStoreId =
-        tenant.openaiVectorStoreId?.trim() || (tenant.slug === 'clearminds' ? envStoreId : null) || null;
+        tenant.openaiVectorStoreId?.trim() ||
+        (tenant.slug === "clearminds" ? envStoreId : null) ||
+        null;
 
       if (!vectorStoreId) {
         return { vectorStoreId: null, readyDocumentsCount: 0 };
       }
 
       let readyCount = await this.prisma.knowledgeDocument.count({
-        where: { tenantId: tenant.id, isActive: true, status: 'READY' },
+        where: { tenantId: tenant.id, isActive: true, status: "READY" },
       });
 
       if (readyCount === 0) {
         const processingDocs = await this.prisma.knowledgeDocument.findMany({
-          where: { tenantId: tenant.id, isActive: true, status: 'PROCESSING' },
+          where: { tenantId: tenant.id, isActive: true, status: "PROCESSING" },
           take: 3,
         });
         for (const doc of processingDocs) {
-          const nextStatus = await this.syncOpenAiFileStatus(doc.vectorStoreId, doc.openaiFileId);
+          const nextStatus = await this.syncOpenAiFileStatus(
+            doc.vectorStoreId,
+            doc.openaiFileId,
+          );
           if (nextStatus !== doc.status) {
             await this.prisma.knowledgeDocument.update({
               where: { id: doc.id },
               data: { status: nextStatus },
             });
-            if (nextStatus === 'READY') readyCount += 1;
+            if (nextStatus === "READY") readyCount += 1;
           }
         }
       }
@@ -197,35 +223,44 @@ export class OpenAiRagService {
   }) {
     const file = params.file;
     if (!file || !file.buffer || file.buffer.length === 0) {
-      throw new BadRequestException('Debes adjuntar un archivo válido en el campo "file".');
-    }
-
-    if (file.buffer.length > MAX_FILE_SIZE_BYTES) {
-      throw new BadRequestException('El archivo excede el límite permitido de 20 MB.');
-    }
-
-    const ext = extname(file.originalname || '').toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
       throw new BadRequestException(
-        `Formato no soportado (${ext || 'desconocido'}). Usa PDF, TXT, MD, DOCX o JSON.`,
+        'Debes adjuntar un archivo válido en el campo "file".',
       );
     }
 
-    const { tenantId, vectorStoreId } = await this.ensureTenantVectorStore(params.tenantSlug);
+    if (file.buffer.length > MAX_FILE_SIZE_BYTES) {
+      throw new BadRequestException(
+        "El archivo excede el límite permitido de 20 MB.",
+      );
+    }
+
+    const ext = extname(file.originalname || "").toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(ext)) {
+      throw new BadRequestException(
+        `Formato no soportado (${ext || "desconocido"}). Usa PDF, TXT, MD, DOCX o JSON.`,
+      );
+    }
+
+    const { tenantId, vectorStoreId } = await this.ensureTenantVectorStore(
+      params.tenantSlug,
+    );
 
     // 1. Subir archivo a OpenAI Files API
     const formData = new FormData();
-    formData.append('purpose', 'assistants');
+    formData.append("purpose", "assistants");
     const blob = new Blob([new Uint8Array(file.buffer)], {
-      type: file.mimetype || 'application/octet-stream',
+      type: file.mimetype || "application/octet-stream",
     });
-    formData.append('file', blob, file.originalname || `document${ext}`);
+    formData.append("file", blob, file.originalname || `document${ext}`);
 
-    const uploadedFileRes = await this.fetchOpenAiJson<{ id?: string }>('/files', {
-      method: 'POST',
-      body: formData,
-      signal: AbortSignal.timeout(60_000),
-    });
+    const uploadedFileRes = await this.fetchOpenAiJson<{ id?: string }>(
+      "/files",
+      {
+        method: "POST",
+        body: formData,
+        signal: AbortSignal.timeout(60_000),
+      },
+    );
 
     if (!uploadedFileRes.ok || !uploadedFileRes.data?.id) {
       throw new BadRequestException(
@@ -236,18 +271,18 @@ export class OpenAiRagService {
     const openaiFileId = uploadedFileRes.data.id;
 
     // 2. Vincular archivo al Vector Store del tenant
-    const attachRes = await this.fetchOpenAiJson<{ id?: string; status?: string }>(
-      `/vector_stores/${encodeURIComponent(vectorStoreId)}/files`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file_id: openaiFileId }),
-      },
-    );
+    const attachRes = await this.fetchOpenAiJson<{
+      id?: string;
+      status?: string;
+    }>(`/vector_stores/${encodeURIComponent(vectorStoreId)}/files`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file_id: openaiFileId }),
+    });
 
     if (!attachRes.ok) {
       await this.fetchOpenAiJson(`/files/${encodeURIComponent(openaiFileId)}`, {
-        method: 'DELETE',
+        method: "DELETE",
       }).catch(() => undefined);
       throw new BadRequestException(
         `Error indexando archivo en Vector Store (${attachRes.status}): ${attachRes.rawText.slice(0, 220)}`,
@@ -255,16 +290,23 @@ export class OpenAiRagService {
     }
 
     // 3. Esperar brevemente hasta que OpenAI termine de indexar el archivo
-    let finalStatus: 'PROCESSING' | 'READY' | 'FAILED' =
-      attachRes.data?.status === 'completed'
-        ? 'READY'
-        : attachRes.data?.status === 'failed'
-          ? 'FAILED'
-          : 'PROCESSING';
+    let finalStatus: "PROCESSING" | "READY" | "FAILED" =
+      attachRes.data?.status === "completed"
+        ? "READY"
+        : attachRes.data?.status === "failed"
+          ? "FAILED"
+          : "PROCESSING";
 
-    for (let attempt = 0; attempt < 6 && finalStatus === 'PROCESSING'; attempt++) {
+    for (
+      let attempt = 0;
+      attempt < 6 && finalStatus === "PROCESSING";
+      attempt++
+    ) {
       await new Promise((r) => setTimeout(r, 1500));
-      finalStatus = await this.syncOpenAiFileStatus(vectorStoreId, openaiFileId);
+      finalStatus = await this.syncOpenAiFileStatus(
+        vectorStoreId,
+        openaiFileId,
+      );
     }
 
     const record = await this.prisma.knowledgeDocument.create({
@@ -273,13 +315,13 @@ export class OpenAiRagService {
         openaiFileId,
         vectorStoreId,
         filename: file.originalname,
-        mimeType: file.mimetype || 'application/octet-stream',
+        mimeType: file.mimetype || "application/octet-stream",
         sizeBytes: file.size || file.buffer.length,
         category: this.normalizeCategory(params.category),
         productLineId: params.productLineId?.trim() || null,
         notes: params.notes?.trim() || null,
         status: finalStatus,
-        uploadedBy: params.uploadedBy?.trim() || 'Admin',
+        uploadedBy: params.uploadedBy?.trim() || "Admin",
       },
     });
 
@@ -306,13 +348,16 @@ export class OpenAiRagService {
 
     const docs = await this.prisma.knowledgeDocument.findMany({
       where: { tenantId: tenant.id, isActive: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
 
     const syncedDocs = await Promise.all(
       docs.map(async (doc) => {
-        if (doc.status !== 'PROCESSING') return doc;
-        const nextStatus = await this.syncOpenAiFileStatus(doc.vectorStoreId, doc.openaiFileId);
+        if (doc.status !== "PROCESSING") return doc;
+        const nextStatus = await this.syncOpenAiFileStatus(
+          doc.vectorStoreId,
+          doc.openaiFileId,
+        );
         if (nextStatus === doc.status) return doc;
         return this.prisma.knowledgeDocument.update({
           where: { id: doc.id },
@@ -324,7 +369,8 @@ export class OpenAiRagService {
     return {
       ok: true,
       vectorStoreId: tenant.openaiVectorStoreId || null,
-      readyDocumentsCount: syncedDocs.filter((d) => d.status === 'READY').length,
+      readyDocumentsCount: syncedDocs.filter((d) => d.status === "READY")
+        .length,
       documents: syncedDocs,
     };
   }
@@ -347,16 +393,21 @@ export class OpenAiRagService {
 
     await this.fetchOpenAiJson(
       `/vector_stores/${encodeURIComponent(doc.vectorStoreId)}/files/${encodeURIComponent(doc.openaiFileId)}`,
-      { method: 'DELETE' },
+      { method: "DELETE" },
     ).catch(() => undefined);
 
-    await this.fetchOpenAiJson(`/files/${encodeURIComponent(doc.openaiFileId)}`, {
-      method: 'DELETE',
-    }).catch(() => undefined);
+    await this.fetchOpenAiJson(
+      `/files/${encodeURIComponent(doc.openaiFileId)}`,
+      {
+        method: "DELETE",
+      },
+    ).catch(() => undefined);
 
     await this.prisma.knowledgeDocument.delete({ where: { id: doc.id } });
 
-    this.logger.log(`🗑️ Documento eliminado del RAG [${tenantSlug}]: ${doc.filename}`);
+    this.logger.log(
+      `🗑️ Documento eliminado del RAG [${tenantSlug}]: ${doc.filename}`,
+    );
 
     return {
       ok: true,
@@ -372,10 +423,11 @@ export class OpenAiRagService {
       throw new BadRequestException('El campo "query" es obligatorio.');
     }
 
-    const { vectorStoreId, readyDocumentsCount } = await this.getActiveVectorStoreInfo(tenantSlug);
+    const { vectorStoreId, readyDocumentsCount } =
+      await this.getActiveVectorStoreInfo(tenantSlug);
     if (!vectorStoreId) {
       throw new BadRequestException(
-        'La empresa aún no tiene un Vector Store configurado. Sube al menos un documento primero.',
+        "La empresa aún no tiene un Vector Store configurado. Sube al menos un documento primero.",
       );
     }
 
@@ -388,8 +440,8 @@ export class OpenAiRagService {
         content?: Array<{ type?: string; text?: string }>;
       }>;
     }>(`/vector_stores/${encodeURIComponent(vectorStoreId)}/search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         query: cleanQuery,
         max_num_results: safeLimit,
@@ -405,11 +457,11 @@ export class OpenAiRagService {
     const matches = (res.data?.data || []).map((item) => ({
       fileId: item.file_id || null,
       filename: item.filename || null,
-      score: typeof item.score === 'number' ? item.score : null,
+      score: typeof item.score === "number" ? item.score : null,
       excerpt: (item.content || [])
-        .map((c) => c.text || '')
+        .map((c) => c.text || "")
         .filter(Boolean)
-        .join('\n'),
+        .join("\n"),
     }));
 
     return {

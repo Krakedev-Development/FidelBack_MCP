@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../../../context/database/prisma.service';
-import { LlmGatewayAdapter } from '../../infrastructure/adapters/llm-gateway.adapter';
+import { Injectable } from "@nestjs/common";
+import { PrismaService } from "../../../../context/database/prisma.service";
+import { LlmGatewayAdapter } from "../../infrastructure/adapters/llm-gateway.adapter";
 
 export interface DispatchedFollowUp {
   sessionId: string;
@@ -21,7 +21,10 @@ export class FollowUpService {
     private readonly llmGateway: LlmGatewayAdapter,
   ) {}
 
-  computeNextFollowUpAt(_completedStage: number, _now = new Date()): Date | null {
+  computeNextFollowUpAt(
+    _completedStage: number,
+    _now = new Date(),
+  ): Date | null {
     return null;
   }
 
