@@ -1,7 +1,8 @@
 name: deploy-fidelback-mcp
 
 # Despliegue del API (NestJS + PostgreSQL + MCP) en la VPS.
-# Flujo: verificar -> empaquetar -> SCP -> script remoto -> build -> healthcheck -> rollback.
+# Flujo: actionlint -> verificar -> empaquetar -> SCP -> flock -> script remoto
+#        -> build -> healthcheck -> rollback o confirmacion -> limpieza acotada.
 
 on:
   push:
@@ -17,19 +18,34 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  VPS_STACK_NAME: ${{ secrets.VPS_STACK_NAME || 'fidelback-mcp' }}
+  VPS_STACK_DIR: ${{ secrets.VPS_STACK_DIR || '/srv/docker/fidelback-mcp' }}
+  DEPLOY_PRUNE_BUILD_CACHE: ${{ vars.DEPLOY_PRUNE_BUILD_CACHE || '1' }}
+  DEPLOY_BUILD_CACHE_MAX_AGE: ${{ vars.DEPLOY_BUILD_CACHE_MAX_AGE || '168h' }}
+
 jobs:
   verificar:
     name: Verificar codigo
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      # Valida sintaxis y expresiones de los workflows.
+      - name: Validar workflows (actionlint)
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: -color -shellcheck=
 
       - name: Instalar pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
+          # Sin version: lee packageManager de package.json.
+          run_install: false
 
-      - uses: actions/setup-node@v4
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
@@ -38,6 +54,8 @@ jobs:
       - name: Instalar dependencias
         run: pnpm install --frozen-lockfile
 
+      # "lint" es tsc --noEmit; no se añade al pipeline hasta comprobar que la
+      # linea base esta en 0, tal como indica la guia.
       - name: Compilar
         run: pnpm run build
 
@@ -46,24 +64,17 @@ jobs:
     needs: verificar
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
+      # Fuera del arbol que tar esta leyendo; .dockerignore define el contenido.
       - name: Empaquetar release
         run: |
           set -euo pipefail
-          rm -rf .deploy-artifacts
-          mkdir -p .deploy-artifacts
-          tar --exclude-vcs \
-            --exclude=.deploy-artifacts \
-            --exclude=node_modules \
-            --exclude=dist \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='*.log' \
-            -czf .deploy-artifacts/release.tgz .
-          mv .deploy-artifacts/release.tgz "${GITHUB_WORKSPACE}/release.tgz"
-          ls -lh "${GITHUB_WORKSPACE}/release.tgz"
+          tar --exclude-vcs --exclude-from=.dockerignore \
+            -czf "$RUNNER_TEMP/fidelback-mcp.tgz" .
+          ls -lh "$RUNNER_TEMP/fidelback-mcp.tgz"
 
       - name: Preparar acceso SSH
         env:
@@ -77,30 +88,40 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-        working-directory: .
 
-      - name: Subir release y script
+      - name: Subir release, script y compose
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
-          scp -i ~/.ssh/id_deploy release.tgz "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp.tgz"
-          scp -i ~/.ssh/id_deploy deploy/vps-deploy.sh "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp-deploy.sh"
-          scp -i ~/.ssh/id_deploy deploy/compose.yml "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp-compose.yml"
-        working-directory: .
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            "$RUNNER_TEMP/fidelback-mcp.tgz" "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp.tgz"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            deploy/vps-deploy.sh "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp-deploy.sh"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            deploy/compose.yml "$VPS_USER@$VPS_HOST:/tmp/fidelback-mcp-compose.yml"
 
       - name: Desplegar
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          RELEASE_ID: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" \
-            "install -d -m 750 /srv/docker/fidelback-mcp && install -m 640 /tmp/fidelback-mcp-compose.yml /srv/docker/fidelback-mcp/compose.yml && chmod +x /tmp/fidelback-mcp-deploy.sh && bash /tmp/fidelback-mcp-deploy.sh /tmp/fidelback-mcp.tgz '${GITHUB_SHA}'"
-        working-directory: .
+          # El lock serializa despliegues concurrentes sobre el mismo stack.
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "install -d -m 750 \"$VPS_STACK_DIR\" && exec flock -w 900 \"$VPS_STACK_DIR/.deploy.lock\" bash -s" <<REMOTE
+          set -eu
+          install -m 640 /tmp/fidelback-mcp-compose.yml "$VPS_STACK_DIR/compose.yml"
+          chmod 755 /tmp/fidelback-mcp-deploy.sh
+          env VPS_STACK_NAME="$VPS_STACK_NAME" VPS_STACK_DIR="$VPS_STACK_DIR" \
+            DEPLOY_PRUNE_BUILD_CACHE="$DEPLOY_PRUNE_BUILD_CACHE" \
+            DEPLOY_BUILD_CACHE_MAX_AGE="$DEPLOY_BUILD_CACHE_MAX_AGE" \
+            bash /tmp/fidelback-mcp-deploy.sh /tmp/fidelback-mcp.tgz "$RELEASE_ID"
+          rm -f /tmp/fidelback-mcp-compose.yml
+          REMOTE
 
       - name: Resumen
         if: success()
         run: echo "API desplegada en https://api.fidel.clearmindsec.com (commit $GITHUB_SHA)."
-        working-directory: .

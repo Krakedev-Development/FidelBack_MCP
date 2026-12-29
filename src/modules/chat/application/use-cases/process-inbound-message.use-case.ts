@@ -1,34 +1,34 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../../../../context/database/prisma.service';
-import { CLEARMINDS_MCP_RESOURCES } from '../../../mcp/infrastructure/resources/clearminds-catalog.resource';
-import { McpRegistryService } from '../../../mcp/application/services/mcp-registry.service';
+import { Injectable, Logger } from "@nestjs/common";
+import { PrismaService } from "../../../../context/database/prisma.service";
+import { CLEARMINDS_MCP_RESOURCES } from "../../../mcp/infrastructure/resources/clearminds-catalog.resource";
+import { McpRegistryService } from "../../../mcp/application/services/mcp-registry.service";
 import {
   McpResourceDefinition,
   McpToolExecutionResult,
-} from '../../../mcp/domain/interfaces/mcp-tool.port';
-import { CrmService } from '../../../crm/application/services/crm.service';
-import { OpenAiRagService } from '../../../knowledge/application/services/openai-rag.service';
-import { LlmGatewayAdapter } from '../../infrastructure/adapters/llm-gateway.adapter';
+} from "../../../mcp/domain/interfaces/mcp-tool.port";
+import { CrmService } from "../../../crm/application/services/crm.service";
+import { OpenAiRagService } from "../../../knowledge/application/services/openai-rag.service";
+import { LlmGatewayAdapter } from "../../infrastructure/adapters/llm-gateway.adapter";
 import {
   AdContextInput,
   LlmTurnOutput,
   ProductLineKey,
   StructuredExtractionItem,
-} from '../../domain/interfaces/llm-gateway.port';
+} from "../../domain/interfaces/llm-gateway.port";
 
 export interface InMemorySessionState {
   sessionId: string;
   tenantSlug: string;
-  status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED';
+  status: "AI_ACTIVE" | "HUMAN_ACTIVE" | "CLOSED";
   activeProductKey: ProductLineKey | null;
-  lastIntentLevel?: 'ALTO' | 'MEDIO' | 'BAJO';
+  lastIntentLevel?: "ALTO" | "MEDIO" | "BAJO";
   adSummary?: string;
   broadcastContext?: string;
   incrementalSummary: string;
   messagesCount: number;
   extractedFields: StructuredExtractionItem[];
   history: Array<{
-    role: 'user' | 'assistant' | 'human_agent';
+    role: "user" | "assistant" | "human_agent";
     content: string;
     createdAt: string;
   }>;
@@ -50,7 +50,7 @@ export class ProcessInboundMessageUseCase {
   getOrCreateMemorySession(
     sessionId: string,
     initialProductKey: ProductLineKey | null = null,
-    tenantSlug = 'clearminds',
+    tenantSlug = "clearminds",
   ): InMemorySessionState {
     const existing = this.sessions.get(sessionId);
     if (existing) {
@@ -59,23 +59,23 @@ export class ProcessInboundMessageUseCase {
     }
 
     const resource = initialProductKey
-      ? CLEARMINDS_MCP_RESOURCES.find(
+      ? (CLEARMINDS_MCP_RESOURCES.find(
           (r: McpResourceDefinition) => r.productKey === initialProductKey,
-        ) ?? null
+        ) ?? null)
       : null;
 
     const created: InMemorySessionState = {
       sessionId,
       tenantSlug,
-      status: 'AI_ACTIVE',
+      status: "AI_ACTIVE",
       activeProductKey: initialProductKey,
-      incrementalSummary: '',
+      incrementalSummary: "",
       messagesCount: 0,
       extractedFields: resource
         ? resource.requiredFields.map((key: string) => ({
             key,
-            value: 'Pendiente',
-            status: 'missing',
+            value: "Pendiente",
+            status: "missing",
           }))
         : [],
       history: [],
@@ -96,11 +96,11 @@ export class ProcessInboundMessageUseCase {
         where: { sessionId: session.sessionId },
         include: {
           messages: {
-            orderBy: { createdAt: 'desc' },
+            orderBy: { createdAt: "desc" },
             take: 12,
           },
           summaries: {
-            orderBy: { createdAt: 'desc' },
+            orderBy: { createdAt: "desc" },
             take: 1,
           },
           lead: true,
@@ -116,11 +116,11 @@ export class ProcessInboundMessageUseCase {
         .reverse()
         .map((m) => ({
           role:
-            m.senderType === 'CUSTOMER'
-              ? 'user'
-              : m.senderType === 'HUMAN'
-                ? 'human_agent'
-                : 'assistant',
+            m.senderType === "CUSTOMER"
+              ? "user"
+              : m.senderType === "HUMAN"
+                ? "human_agent"
+                : "assistant",
           content: m.content,
           createdAt: m.createdAt.toISOString(),
         }));
@@ -131,11 +131,11 @@ export class ProcessInboundMessageUseCase {
       }
 
       const validProductKeys: ProductLineKey[] = [
-        'custom_software',
-        'krakedev_academy',
-        'aws_certifications',
-        'ai_assistants_b2b',
-        'diplomado_ia_docencia',
+        "custom_software",
+        "krakedev_academy",
+        "aws_certifications",
+        "ai_assistants_b2b",
+        "diplomado_ia_docencia",
       ];
       if (
         !session.activeProductKey &&
@@ -146,14 +146,14 @@ export class ProcessInboundMessageUseCase {
       }
 
       session.status =
-        conv.controlState === 'HUMAN_ACTIVE'
-          ? 'HUMAN_ACTIVE'
-          : conv.controlState === 'CLOSED'
-            ? 'CLOSED'
-            : 'AI_ACTIVE';
+        conv.controlState === "HUMAN_ACTIVE"
+          ? "HUMAN_ACTIVE"
+          : conv.controlState === "CLOSED"
+            ? "CLOSED"
+            : "AI_ACTIVE";
 
       const dbIntent = conv.lead?.purchaseIntent?.toUpperCase();
-      if (dbIntent === 'ALTO' || dbIntent === 'MEDIO' || dbIntent === 'BAJO') {
+      if (dbIntent === "ALTO" || dbIntent === "MEDIO" || dbIntent === "BAJO") {
         session.lastIntentLevel = dbIntent;
       }
     } catch {
@@ -166,10 +166,10 @@ export class ProcessInboundMessageUseCase {
   }
 
   private isWithinAdvisorHours(): boolean {
-    const hourStr = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Guayaquil',
-      hour: 'numeric',
-      hourCycle: 'h23',
+    const hourStr = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Guayaquil",
+      hour: "numeric",
+      hourCycle: "h23",
     }).format(new Date());
     const hour = Number(hourStr) % 24;
     return hour >= 8 && hour < 17;
@@ -177,12 +177,12 @@ export class ProcessInboundMessageUseCase {
 
   private isPureGreetingMessage(message: string): boolean {
     const normalized = message
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-      .replace(/(.)\1{2,}/g, '$1')
-      .replace(/\s+/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/(.)\1{2,}/g, "$1")
+      .replace(/\s+/g, " ")
       .trim();
 
     if (!normalized) {
@@ -196,7 +196,7 @@ export class ProcessInboundMessageUseCase {
       return false;
     }
 
-    const words = normalized.split(' ');
+    const words = normalized.split(" ");
     if (words.length > 6) {
       return false;
     }
@@ -208,15 +208,15 @@ export class ProcessInboundMessageUseCase {
 
   private isShortAffirmationMessage(message: string): boolean {
     const normalized = message
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-      .replace(/(.)\1{2,}/g, '$1')
-      .replace(/\s+/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/(.)\1{2,}/g, "$1")
+      .replace(/\s+/g, " ")
       .trim();
 
-    if (!normalized || normalized.split(' ').length > 5) {
+    if (!normalized || normalized.split(" ").length > 5) {
       return false;
     }
 
@@ -226,10 +226,10 @@ export class ProcessInboundMessageUseCase {
   }
 
   private extractLastAssistantQuestion(
-    history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    history: Array<{ role: "user" | "assistant"; content: string }>,
   ): string | null {
     for (let i = history.length - 1; i >= 0; i -= 1) {
-      if (history[i].role === 'assistant') {
+      if (history[i].role === "assistant") {
         const matches = history[i].content.match(/[^.!?\n]*\?/g);
         if (matches && matches.length > 0) {
           return matches[matches.length - 1].trim();
@@ -242,8 +242,8 @@ export class ProcessInboundMessageUseCase {
 
   private isDirectEnrollmentOrPaymentIntent(message: string): boolean {
     const norm = message
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .trim();
 
@@ -273,13 +273,13 @@ export class ProcessInboundMessageUseCase {
     answeredPendingQuestion: boolean,
   ): void {
     if (isPureGreeting) {
-      llmOutput.intentLevel = 'BAJO';
+      llmOutput.intentLevel = "BAJO";
       return;
     }
 
     const norm = message
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .trim();
 
@@ -288,7 +288,7 @@ export class ProcessInboundMessageUseCase {
         norm,
       )
     ) {
-      llmOutput.intentLevel = 'BAJO';
+      llmOutput.intentLevel = "BAJO";
       llmOutput.intentJustification =
         'Objeción de precio ("está muy caro"): intención bajada a BAJO según rúbrica comercial.';
       return;
@@ -301,11 +301,15 @@ export class ProcessInboundMessageUseCase {
     ) {
       const preserved = session.lastIntentLevel || llmOutput.intentLevel;
       llmOutput.intentLevel = preserved;
-      llmOutput.handoffCategory = llmOutput.handoffCategory || 'SALES_REQUEST';
-      if (!llmOutput.mcpToolCalls.some((t) => t.toolName === 'transferir_a_humano')) {
+      llmOutput.handoffCategory = llmOutput.handoffCategory || "SALES_REQUEST";
+      if (
+        !llmOutput.mcpToolCalls.some(
+          (t) => t.toolName === "transferir_a_humano",
+        )
+      ) {
         llmOutput.mcpToolCalls.push({
-          toolName: 'transferir_a_humano',
-          arguments: { reason: 'thinking_objection_advisor_followup' },
+          toolName: "transferir_a_humano",
+          arguments: { reason: "thinking_objection_advisor_followup" },
         });
       }
       llmOutput.intentJustification = `Objeción "lo voy a pensar / te aviso": se mantiene intención ${preserved} y se escala a asesor.`;
@@ -313,7 +317,7 @@ export class ProcessInboundMessageUseCase {
     }
 
     const words = norm
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .trim()
       .split(/\s+/)
       .filter(Boolean);
@@ -328,27 +332,27 @@ export class ProcessInboundMessageUseCase {
       !isPositiveInterest &&
       words.length > 0 &&
       words.length <= 2 &&
-      !message.includes('?')
+      !message.includes("?")
     ) {
-      if (session.lastIntentLevel === 'ALTO') {
-        llmOutput.intentLevel = 'MEDIO';
+      if (session.lastIntentLevel === "ALTO") {
+        llmOutput.intentLevel = "MEDIO";
         llmOutput.intentJustification =
-          'Respuesta corta tras interés ALTO: se reduce un nivel a MEDIO según rúbrica comercial.';
-      } else if (session.lastIntentLevel === 'MEDIO') {
-        llmOutput.intentLevel = 'BAJO';
+          "Respuesta corta tras interés ALTO: se reduce un nivel a MEDIO según rúbrica comercial.";
+      } else if (session.lastIntentLevel === "MEDIO") {
+        llmOutput.intentLevel = "BAJO";
         llmOutput.intentJustification =
-          'Respuesta corta tras interés MEDIO: se reduce un nivel a BAJO según rúbrica comercial.';
+          "Respuesta corta tras interés MEDIO: se reduce un nivel a BAJO según rúbrica comercial.";
       }
     }
   }
 
   private isOptOutMessage(message: string): boolean {
     const norm = message
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-      .replace(/\s+/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
       .trim();
 
     if (!norm) {
@@ -371,7 +375,7 @@ export class ProcessInboundMessageUseCase {
   private async buildAdSummary(
     adContext: AdContextInput,
     apiKey?: string,
-    provider?: 'gemini' | 'openai',
+    provider?: "gemini" | "openai",
   ): Promise<string> {
     const parts: string[] = [];
 
@@ -380,7 +384,9 @@ export class ProcessInboundMessageUseCase {
     }
     if (
       adContext.headline?.trim() &&
-      !/^(https?:\/\/)?(api\.whatsapp\.com|wa\.me|facebook\.com)/i.test(adContext.headline.trim())
+      !/^(https?:\/\/)?(api\.whatsapp\.com|wa\.me|facebook\.com)/i.test(
+        adContext.headline.trim(),
+      )
     ) {
       parts.push(`Título del anuncio: "${adContext.headline.trim()}"`);
     }
@@ -389,7 +395,9 @@ export class ProcessInboundMessageUseCase {
     }
     if (
       adContext.welcomeText?.trim() &&
-      !adContext.welcomeText.includes('Completa el siguiente formulario para registrarte')
+      !adContext.welcomeText.includes(
+        "Completa el siguiente formulario para registrarte",
+      )
     ) {
       parts.push(`Saludo del anuncio: "${adContext.welcomeText.trim()}"`);
     }
@@ -401,16 +409,18 @@ export class ProcessInboundMessageUseCase {
         provider,
       );
       if (visualText) {
-        parts.push(`Contenido visual de la imagen del anuncio: "${visualText}"`);
+        parts.push(
+          `Contenido visual de la imagen del anuncio: "${visualText}"`,
+        );
       }
     }
 
-    return parts.join(' | ');
+    return parts.join(" | ");
   }
 
   async setSessionStatus(
     sessionId: string,
-    status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED',
+    status: "AI_ACTIVE" | "HUMAN_ACTIVE" | "CLOSED",
   ) {
     const session = this.getOrCreateMemorySession(sessionId);
     session.status = status;
@@ -420,7 +430,7 @@ export class ProcessInboundMessageUseCase {
         where: { sessionId },
         data: {
           controlState: status,
-          ...(status === 'HUMAN_ACTIVE' || status === 'CLOSED'
+          ...(status === "HUMAN_ACTIVE" || status === "CLOSED"
             ? { nextFollowUpAt: null }
             : {}),
         },
@@ -433,11 +443,11 @@ export class ProcessInboundMessageUseCase {
       sessionId,
       status: session.status,
       message:
-        status === 'HUMAN_ACTIVE'
-          ? 'Modo Espejo activado (HUMAN_ACTIVE). Fidel escuchará en silencio sin responder al cliente.'
-          : status === 'CLOSED'
-            ? 'Sesión cerrada (CLOSED). Fidel no enviará más respuestas ni seguimientos al cliente.'
-            : 'Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.',
+        status === "HUMAN_ACTIVE"
+          ? "Modo Espejo activado (HUMAN_ACTIVE). Fidel escuchará en silencio sin responder al cliente."
+          : status === "CLOSED"
+            ? "Sesión cerrada (CLOSED). Fidel no enviará más respuestas ni seguimientos al cliente."
+            : "Modo IA activado (AI_ACTIVE). Fidel retoma la atención automática.",
     };
   }
 
@@ -446,13 +456,13 @@ export class ProcessInboundMessageUseCase {
     message?: string;
     audioUrl?: string;
     audioMimeType?: string;
-    provider: 'gemini' | 'openai';
+    provider: "gemini" | "openai";
     model: string;
     apiKey?: string;
     tenantApiKey?: string;
     tenantSlug?: string;
     activeProductKey?: ProductLineKey;
-    senderRole?: 'user' | 'human_agent';
+    senderRole?: "user" | "human_agent";
     customSystemPrompt?: string;
     trainingMode?: boolean;
     trainerName?: string;
@@ -472,20 +482,27 @@ export class ProcessInboundMessageUseCase {
     );
     await this.hydrateSessionFromSupabase(session);
 
-    if (params.activeProductKey && params.activeProductKey !== session.activeProductKey) {
+    if (
+      params.activeProductKey &&
+      params.activeProductKey !== session.activeProductKey
+    ) {
       session.activeProductKey = params.activeProductKey;
     }
 
     if (params.adContext && !session.adSummary) {
-      const summary = await this.buildAdSummary(params.adContext, params.apiKey, params.provider);
+      const summary = await this.buildAdSummary(
+        params.adContext,
+        params.apiKey,
+        params.provider,
+      );
       if (summary) {
         session.adSummary = summary;
         this.logger.log(
-          `[AdContext] session=${session.sessionId} sourceId=${params.adContext.sourceId || 'n/a'} summaryLen=${summary.length}`,
+          `[AdContext] session=${session.sessionId} sourceId=${params.adContext.sourceId || "n/a"} summaryLen=${summary.length}`,
         );
       } else {
         this.logger.warn(
-          `[AdContext] session=${session.sessionId} recibido sin texto útil (sourceId=${params.adContext.sourceId || 'n/a'})`,
+          `[AdContext] session=${session.sessionId} recibido sin texto útil (sourceId=${params.adContext.sourceId || "n/a"})`,
         );
       }
     }
@@ -494,7 +511,7 @@ export class ProcessInboundMessageUseCase {
       session.broadcastContext = params.broadcastContext.trim();
     }
 
-    let effectiveMessage = (params.message || '').trim();
+    let effectiveMessage = (params.message || "").trim();
     let transcribedText: string | null = null;
     if (!effectiveMessage && params.audioUrl?.trim()) {
       transcribedText = await this.llmGateway.transcribeAudioFromUrl(
@@ -512,9 +529,9 @@ export class ProcessInboundMessageUseCase {
           status: session.status,
           transcribedText: null,
           replyText:
-            'No pude escuchar bien tu nota de voz.\n\n¿Me podrías escribir tu consulta o enviarla de nuevo? 😊',
+            "No pude escuchar bien tu nota de voz.\n\n¿Me podrías escribir tu consulta o enviarla de nuevo? 😊",
           detectedProductKey: session.activeProductKey,
-          intentLevel: 'BAJO',
+          intentLevel: "BAJO",
           extractedFields: session.extractedFields,
           handoffRequested: false,
           handoffCategory: null,
@@ -530,10 +547,11 @@ export class ProcessInboundMessageUseCase {
         ? previousMessages[previousMessages.length - 1]
         : null;
     const hoursSinceLastMessage = lastPrevMsg
-      ? (Date.now() - new Date(lastPrevMsg.createdAt).getTime()) / (1000 * 60 * 60)
+      ? (Date.now() - new Date(lastPrevMsg.createdAt).getTime()) /
+        (1000 * 60 * 60)
       : null;
 
-    const incomingRole = params.senderRole || 'user';
+    const incomingRole = params.senderRole || "user";
     session.history.push({
       role: incomingRole,
       content: effectiveMessage,
@@ -541,9 +559,13 @@ export class ProcessInboundMessageUseCase {
     });
     session.messagesCount += 1;
 
-    if (session.status === 'HUMAN_ACTIVE' || session.status === 'CLOSED' || incomingRole === 'human_agent') {
-      if (incomingRole === 'human_agent') {
-        session.status = 'HUMAN_ACTIVE';
+    if (
+      session.status === "HUMAN_ACTIVE" ||
+      session.status === "CLOSED" ||
+      incomingRole === "human_agent"
+    ) {
+      if (incomingRole === "human_agent") {
+        session.status = "HUMAN_ACTIVE";
       }
       return {
         sessionId: session.sessionId,
@@ -557,20 +579,25 @@ export class ProcessInboundMessageUseCase {
         extractedFields: session.extractedFields,
         mcpExecutions: [],
         notice:
-          session.status === 'CLOSED'
-            ? 'Sesión cerrada por baja del usuario (CLOSED). Fidel no responderá automáticamente.'
-            : 'Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.',
+          session.status === "CLOSED"
+            ? "Sesión cerrada por baja del usuario (CLOSED). Fidel no responderá automáticamente."
+            : "Mensaje registrado en Modo Espejo (HUMAN_ACTIVE). Fidel actualizó el contexto silenciosamente sin interrumpir al asesor humano.",
       };
     }
 
-    const tenantConfig = await this.crmService.getTenantConfig(resolvedTenantSlug);
+    const tenantConfig =
+      await this.crmService.getTenantConfig(resolvedTenantSlug);
 
-    if (incomingRole === 'user' && !params.trainingMode && this.isOptOutMessage(effectiveMessage)) {
+    if (
+      incomingRole === "user" &&
+      !params.trainingMode &&
+      this.isOptOutMessage(effectiveMessage)
+    ) {
       const optOutReply =
-        'Entendido, hemos registrado tu solicitud y ya no recibirás más mensajes por este medio. ¡Que tengas un excelente día!';
-      session.status = 'CLOSED';
+        "Entendido, hemos registrado tu solicitud y ya no recibirás más mensajes por este medio. ¡Que tengas un excelente día!";
+      session.status = "CLOSED";
       session.history.push({
-        role: 'assistant',
+        role: "assistant",
         content: optOutReply,
         createdAt: new Date().toISOString(),
       });
@@ -580,11 +607,11 @@ export class ProcessInboundMessageUseCase {
         sessionId: session.sessionId,
         tenantId: tenantConfig.tenant.id,
         productKey: session.activeProductKey,
-        controlState: 'CLOSED',
+        controlState: "CLOSED",
         userMessage: effectiveMessage,
         aiReply: optOutReply,
-        intentLevel: 'BAJO',
-        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        intentLevel: "BAJO",
+        nextAction: "No enviar más mensajes comerciales (opt-out registrado).",
         extractedFields: session.extractedFields,
         mcpExecutions: [],
       });
@@ -600,10 +627,11 @@ export class ProcessInboundMessageUseCase {
         detectedProductKey: session.activeProductKey,
         previousProductKey: session.activeProductKey,
         productSwitched: false,
-        intentLevel: 'BAJO',
-        intentJustification: 'Solicitud explícita de baja (opt-out) por parte del contacto.',
+        intentLevel: "BAJO",
+        intentJustification:
+          "Solicitud explícita de baja (opt-out) por parte del contacto.",
         extractedFields: session.extractedFields,
-        nextAction: 'No enviar más mensajes comerciales (opt-out registrado).',
+        nextAction: "No enviar más mensajes comerciales (opt-out registrado).",
         handoffRequested: false,
         handoffCategory: null,
         withinBusinessHours: this.isWithinAdvisorHours(),
@@ -612,63 +640,67 @@ export class ProcessInboundMessageUseCase {
         mcpExecutions: [],
       };
     }
-    const isClearMinds = resolvedTenantSlug === 'clearminds';
+    const isClearMinds = resolvedTenantSlug === "clearminds";
 
     const allBrochuresContext = isClearMinds
       ? CLEARMINDS_MCP_RESOURCES.map(
           (r: McpResourceDefinition) =>
-            `### [${r.productKey}] ${r.name}\nCampos requeridos: ${r.requiredFields.join(', ')}\n${r.content}`,
-        ).join('\n\n')
+            `### [${r.productKey}] ${r.name}\nCampos requeridos: ${r.requiredFields.join(", ")}\n${r.content}`,
+        ).join("\n\n")
       : tenantConfig.productLines && tenantConfig.productLines.length > 0
         ? tenantConfig.productLines
             .map((p: Record<string, unknown>) =>
-              'id' in p
+              "id" in p
                 ? `### [${String(p.id)}] ${String(p.name)}\n${String(p.systemInstructions)}`
                 : `### [${String(p.key)}] ${String(p.title)}\n${String(p.brochureContext)}`,
             )
-            .join('\n\n')
-        : 'Usa estrictamente la información y datos contextuales proporcionados en la conversación.';
+            .join("\n\n")
+        : "Usa estrictamente la información y datos contextuales proporcionados en la conversación.";
 
     const activeResource = session.activeProductKey
-      ? CLEARMINDS_MCP_RESOURCES.find(
-          (r: McpResourceDefinition) => r.productKey === session.activeProductKey,
-        ) ?? null
+      ? (CLEARMINDS_MCP_RESOURCES.find(
+          (r: McpResourceDefinition) =>
+            r.productKey === session.activeProductKey,
+        ) ?? null)
       : null;
 
-    const activeRulesBlock = await this.crmService.getActiveTrainingRulesBlock(resolvedTenantSlug);
-    const todayEcuador = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Guayaquil',
+    const activeRulesBlock =
+      await this.crmService.getActiveTrainingRulesBlock(resolvedTenantSlug);
+    const todayEcuador = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Guayaquil",
     }).format(new Date());
 
-    const ragInfo = await this.openAiRag.getActiveVectorStoreInfo(resolvedTenantSlug);
+    const ragInfo =
+      await this.openAiRag.getActiveVectorStoreInfo(resolvedTenantSlug);
     const useRagFirst =
-      params.provider === 'openai' &&
+      params.provider === "openai" &&
       Boolean(ragInfo.vectorStoreId) &&
       ragInfo.readyDocumentsCount > 0;
 
     const ragCatalogSummary = isClearMinds
       ? CLEARMINDS_MCP_RESOURCES.map(
           (r: McpResourceDefinition) =>
-            `- [${r.productKey}] ${r.name} (Campos CRM: ${r.requiredFields.join(', ')})`,
-        ).join('\n')
+            `- [${r.productKey}] ${r.name} (Campos CRM: ${r.requiredFields.join(", ")})`,
+        ).join("\n")
       : (tenantConfig.productLines || [])
-          .map((p: Record<string, unknown>) => `- [${String(p.id || p.key)}] ${String(p.name || p.title)}`)
-          .join('\n');
+          .map(
+            (p: Record<string, unknown>) =>
+              `- [${String(p.id || p.key)}] ${String(p.name || p.title)}`,
+          )
+          .join("\n");
 
     const knowledgeSection = useRagFirst
-      ? `LÍNEAS DE NEGOCIO PARA CLASIFICACIÓN CRM:\n${ragCatalogSummary || '- General'}\n\nFUENTE PRINCIPAL DE CONOCIMIENTO (RAG VECTOR STORE ACTIVO - ${ragInfo.readyDocumentsCount} documento(s)):\n- PASO 1: Aplica obligatoriamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS de arriba en tono, extensión, formato y flujo.\n- PASO 2: Identifica de qué producto o promoción trata la conversación y usa OBLIGATORIAMENTE file_search para extraer SOLO los datos reales de los documentos del RAG.\n- JERARQUÍA OBLIGATORIA: Ante cualquier diferencia de precios, fechas, horarios o promociones entre POLÍTICAS y los documentos recuperados por file_search (RAG), PREVALECEN SIEMPRE los documentos del RAG y las REGLAS APRENDIDAS activas.\n- PROHIBIDO responder con datos, precios, promociones o beneficios que NO aparezcan literalmente en los documentos recuperados para la fecha actual (${todayEcuador}).\n- Si una promoción o dato consultado no aparece vigente en los documentos del RAG, dilo con honestidad y escala a un asesor humano.`
+      ? `LÍNEAS DE NEGOCIO PARA CLASIFICACIÓN CRM:\n${ragCatalogSummary || "- General"}\n\nFUENTE PRINCIPAL DE CONOCIMIENTO (RAG VECTOR STORE ACTIVO - ${ragInfo.readyDocumentsCount} documento(s)):\n- PASO 1: Aplica obligatoriamente el MANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS de arriba en tono, extensión, formato y flujo.\n- PASO 2: Identifica de qué producto o promoción trata la conversación y usa OBLIGATORIAMENTE file_search para extraer SOLO los datos reales de los documentos del RAG.\n- JERARQUÍA OBLIGATORIA: Ante cualquier diferencia de precios, fechas, horarios o promociones entre POLÍTICAS y los documentos recuperados por file_search (RAG), PREVALECEN SIEMPRE los documentos del RAG y las REGLAS APRENDIDAS activas.\n- PROHIBIDO responder con datos, precios, promociones o beneficios que NO aparezcan literalmente en los documentos recuperados para la fecha actual (${todayEcuador}).\n- Si una promoción o dato consultado no aparece vigente en los documentos del RAG, dilo con honestidad y escala a un asesor humano.`
       : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`;
 
     const systemPrompt =
       params.customSystemPrompt?.trim() ||
       `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador} — úsala para validar si una promoción o fecha de inicio está vigente.\nTONO: ${tenantConfig.tenant.tone}\n\nMANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS (OBLIGATORIO EN CADA RESPUESTA):\n${tenantConfig.tenant.globalRules}\n\nREGLA OBLIGATORIA DE FIDELIDAD DE DATOS:\n- Obedece estrictamente los datos confirmados en los documentos del RAG (file_search), CATÁLOGO / CONOCIMIENTO y REGLAS APRENDIDAS.\n- NUNCA inventes fechas de inicio, duraciones, horarios, precios, promociones, descuentos, cuentas bancarias, links de pago ni inclusión de vouchers.\n\n${knowledgeSection}${activeRulesBlock}`;
 
-    const recentHistory = session.history
-      .slice(-8, -1)
-      .map((h) => ({
-        role: (h.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-        content: h.content,
-      }));
+    const recentHistory = session.history.slice(-8, -1).map((h) => ({
+      role: (h.role === "user" ? "user" : "assistant") as "user" | "assistant",
+      content: h.content,
+    }));
 
     if (params.trainingMode) {
       const trainingOut = await this.llmGateway.generateTrainingTurn({
@@ -682,22 +714,27 @@ export class ProcessInboundMessageUseCase {
       });
 
       let savedRule: Record<string, unknown> | null = null;
-      if (trainingOut.mode === 'CORRECTION' && trainingOut.learnedRule) {
+      if (trainingOut.mode === "CORRECTION" && trainingOut.learnedRule) {
         try {
-          const created = await this.crmService.createTrainingRule(resolvedTenantSlug, {
-            instruction: trainingOut.learnedRule.instruction,
-            category: trainingOut.learnedRule.category,
-            sourceFeedback: effectiveMessage,
-            createdByName: params.trainerName || 'Entrenador',
-          });
+          const created = await this.crmService.createTrainingRule(
+            resolvedTenantSlug,
+            {
+              instruction: trainingOut.learnedRule.instruction,
+              category: trainingOut.learnedRule.category,
+              sourceFeedback: effectiveMessage,
+              createdByName: params.trainerName || "Entrenador",
+            },
+          );
           savedRule = created.rule as unknown as Record<string, unknown>;
         } catch (err) {
-          this.logger.warn(`No se pudo guardar regla aprendida: ${(err as Error).message}`);
+          this.logger.warn(
+            `No se pudo guardar regla aprendida: ${(err as Error).message}`,
+          );
         }
       }
 
       session.history.push({
-        role: 'assistant',
+        role: "assistant",
         content: trainingOut.reply,
         createdAt: new Date().toISOString(),
       });
@@ -709,8 +746,8 @@ export class ProcessInboundMessageUseCase {
         controlState: session.status,
         userMessage: effectiveMessage,
         aiReply: trainingOut.reply,
-        intentLevel: 'MEDIO',
-        nextAction: 'Continuar roleplay / entrenamiento',
+        intentLevel: "MEDIO",
+        nextAction: "Continuar roleplay / entrenamiento",
         extractedFields: session.extractedFields,
         mcpExecutions: [],
       });
@@ -725,10 +762,10 @@ export class ProcessInboundMessageUseCase {
         learnedRule: savedRule,
         detectedProductKey: session.activeProductKey,
         productSwitched: false,
-        intentLevel: 'MEDIO',
+        intentLevel: "MEDIO",
         intentJustification: `Sesión en Modo Entrenamiento (${trainingOut.mode})`,
         extractedFields: session.extractedFields,
-        nextAction: 'Continuar roleplay / entrenamiento',
+        nextAction: "Continuar roleplay / entrenamiento",
         incrementalSummary: session.incrementalSummary,
         mcpExecutions: [],
       };
@@ -741,10 +778,12 @@ export class ProcessInboundMessageUseCase {
         params.broadcastContext?.trim(),
     );
     const isPureGreetingWithoutContext =
-      !hasPriorCommercialContext && this.isPureGreetingMessage(effectiveMessage);
+      !hasPriorCommercialContext &&
+      this.isPureGreetingMessage(effectiveMessage);
     const effectiveUseRagFirst = useRagFirst && !isPureGreetingWithoutContext;
     const pendingQuestionAnswered =
-      !isPureGreetingWithoutContext && this.isShortAffirmationMessage(effectiveMessage)
+      !isPureGreetingWithoutContext &&
+      this.isShortAffirmationMessage(effectiveMessage)
         ? this.extractLastAssistantQuestion(recentHistory)
         : null;
 
@@ -757,7 +796,8 @@ export class ProcessInboundMessageUseCase {
       requiredFields: activeResource ? activeResource.requiredFields : [],
       incrementalSummary: session.incrementalSummary,
       adSummary: session.adSummary,
-      broadcastContext: params.broadcastContext?.trim() || session.broadcastContext,
+      broadcastContext:
+        params.broadcastContext?.trim() || session.broadcastContext,
       vectorStoreId: effectiveUseRagFirst ? ragInfo.vectorStoreId : null,
       useRagFirst: effectiveUseRagFirst,
       isFirstInteraction,
@@ -791,13 +831,14 @@ export class ProcessInboundMessageUseCase {
         session.extractedFields = llmOutput.extractedFields;
       } else if (llmOutput.detectedProductKey) {
         const detectedResource = CLEARMINDS_MCP_RESOURCES.find(
-          (r: McpResourceDefinition) => r.productKey === llmOutput.detectedProductKey,
+          (r: McpResourceDefinition) =>
+            r.productKey === llmOutput.detectedProductKey,
         );
         session.extractedFields = detectedResource
           ? detectedResource.requiredFields.map((key: string) => ({
               key,
-              value: 'Pendiente',
-              status: 'missing' as const,
+              value: "Pendiente",
+              status: "missing" as const,
             }))
           : [];
       }
@@ -807,17 +848,20 @@ export class ProcessInboundMessageUseCase {
     let handoffRequested = false;
 
     const alreadyHasHandoff = llmOutput.mcpToolCalls.some(
-      (t) => t.toolName === 'transferir_a_humano',
+      (t) => t.toolName === "transferir_a_humano",
     );
-    if (this.isDirectEnrollmentOrPaymentIntent(effectiveMessage) && !alreadyHasHandoff) {
+    if (
+      this.isDirectEnrollmentOrPaymentIntent(effectiveMessage) &&
+      !alreadyHasHandoff
+    ) {
       llmOutput.mcpToolCalls.push({
-        toolName: 'transferir_a_humano',
-        arguments: { reason: 'direct_enrollment_intent' },
+        toolName: "transferir_a_humano",
+        arguments: { reason: "direct_enrollment_intent" },
       });
-      llmOutput.handoffCategory = 'SALES_REQUEST';
-      llmOutput.intentLevel = 'ALTO';
+      llmOutput.handoffCategory = "SALES_REQUEST";
+      llmOutput.intentLevel = "ALTO";
       llmOutput.replyText =
-        '¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝';
+        "¡Perfecto! Te comunico en este mismo momento con uno de nuestros asesores especializados para que coordinen los detalles. Dame un segundo por favor 🤝";
     }
 
     for (const toolCall of llmOutput.mcpToolCalls) {
@@ -828,7 +872,7 @@ export class ProcessInboundMessageUseCase {
       });
       mcpExecutions.push(execResult);
 
-      if (toolCall.toolName === 'transferir_a_humano') {
+      if (toolCall.toolName === "transferir_a_humano") {
         handoffRequested = true;
       }
     }
@@ -838,7 +882,8 @@ export class ProcessInboundMessageUseCase {
     const withinBusinessHours = this.isWithinAdvisorHours();
     if (handoffRequested && !withinBusinessHours) {
       const alreadyHasScheduleNotice =
-        llmOutput.replyText.includes('8:00') || llmOutput.replyText.includes('5:00');
+        llmOutput.replyText.includes("8:00") ||
+        llmOutput.replyText.includes("5:00");
       if (!alreadyHasScheduleNotice) {
         llmOutput.replyText = `${llmOutput.replyText}\n\n📌 Ten en cuenta que nuestros asesores atienden de 8:00 a.m. a 5:00 p.m., por lo que tu solicitud ya quedó asignada y un asesor se comunicará contigo dentro del horario establecido.`;
       }
@@ -846,13 +891,17 @@ export class ProcessInboundMessageUseCase {
 
     const capturedMap: Record<string, string> = {};
     for (const item of llmOutput.extractedFields) {
-      if (item.status !== 'missing' && item.value && item.value !== 'Pendiente') {
+      if (
+        item.status !== "missing" &&
+        item.value &&
+        item.value !== "Pendiente"
+      ) {
         capturedMap[item.key] = item.value;
       }
     }
 
     if (Object.keys(capturedMap).length > 0) {
-      const crmSync = await this.mcpRegistry.executeTool('registrar_lead_crm', {
+      const crmSync = await this.mcpRegistry.executeTool("registrar_lead_crm", {
         sessionId: session.sessionId,
         productKey: session.activeProductKey,
         intentLevel: llmOutput.intentLevel,
@@ -862,7 +911,7 @@ export class ProcessInboundMessageUseCase {
     }
 
     session.history.push({
-      role: 'assistant',
+      role: "assistant",
       content: llmOutput.replyText,
       createdAt: new Date().toISOString(),
     });
@@ -884,7 +933,10 @@ export class ProcessInboundMessageUseCase {
 
     const summaryInterval = tenantConfig.tenant.summaryInterval || 5;
     let summaryUpdated = false;
-    if (session.messagesCount >= summaryInterval && session.messagesCount % summaryInterval <= 1) {
+    if (
+      session.messagesCount >= summaryInterval &&
+      session.messagesCount % summaryInterval <= 1
+    ) {
       session.incrementalSummary = await this.llmGateway.generateSummary(
         params.provider,
         params.model,
@@ -910,7 +962,9 @@ export class ProcessInboundMessageUseCase {
       extractedFields: session.extractedFields,
       nextAction: llmOutput.nextAction,
       handoffRequested,
-      handoffCategory: llmOutput.handoffCategory || (handoffRequested ? 'SALES_REQUEST' : null),
+      handoffCategory:
+        llmOutput.handoffCategory ||
+        (handoffRequested ? "SALES_REQUEST" : null),
       withinBusinessHours,
       incrementalSummary: session.incrementalSummary,
       summaryUpdated,
@@ -974,16 +1028,18 @@ export class ProcessInboundMessageUseCase {
         data: [
           {
             conversationId: conversation.id,
-            senderType: 'CUSTOMER',
+            senderType: "CUSTOMER",
             content: data.userMessage,
           },
           {
             conversationId: conversation.id,
-            senderType: 'AI',
+            senderType: "AI",
             content: data.aiReply,
             extractionJson: JSON.stringify(data.extractedFields),
             toolCallJson:
-              data.mcpExecutions.length > 0 ? JSON.stringify(data.mcpExecutions) : null,
+              data.mcpExecutions.length > 0
+                ? JSON.stringify(data.mcpExecutions)
+                : null,
           },
         ],
       });
@@ -1005,7 +1061,9 @@ export class ProcessInboundMessageUseCase {
         },
       });
     } catch (err) {
-      this.logger.warn(`Error no bloqueante al persistir turno en Supabase: ${(err as Error).message}`);
+      this.logger.warn(
+        `Error no bloqueante al persistir turno en Supabase: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -1013,47 +1071,50 @@ export class ProcessInboundMessageUseCase {
     tenantApiKey?: string;
     tenantSlug?: string;
     message: string;
-    history?: Array<{ role: 'trainer' | 'fidel'; text: string }>;
+    history?: Array<{ role: "trainer" | "fidel"; text: string }>;
     trainerName?: string;
   }) {
     const resolvedTenantSlug = await this.crmService.resolveTenantSlug(
       params.tenantApiKey,
       params.tenantSlug,
     );
-    const tenantConfig = await this.crmService.getTenantConfig(resolvedTenantSlug);
-    const isClearMinds = resolvedTenantSlug === 'clearminds';
+    const tenantConfig =
+      await this.crmService.getTenantConfig(resolvedTenantSlug);
+    const isClearMinds = resolvedTenantSlug === "clearminds";
 
     const allBrochuresContext = isClearMinds
       ? CLEARMINDS_MCP_RESOURCES.map(
           (r: McpResourceDefinition) =>
-            `### [${r.productKey}] ${r.name}\nCampos requeridos: ${r.requiredFields.join(', ')}\n${r.content}`,
-        ).join('\n\n')
+            `### [${r.productKey}] ${r.name}\nCampos requeridos: ${r.requiredFields.join(", ")}\n${r.content}`,
+        ).join("\n\n")
       : tenantConfig.productLines && tenantConfig.productLines.length > 0
         ? tenantConfig.productLines
             .map((p: Record<string, unknown>) =>
-              'id' in p
+              "id" in p
                 ? `### [${String(p.id)}] ${String(p.name)}\n${String(p.systemInstructions)}`
                 : `### [${String(p.key)}] ${String(p.title)}\n${String(p.brochureContext)}`,
             )
-            .join('\n\n')
-        : 'Usa estrictamente la información y datos contextuales proporcionados.';
+            .join("\n\n")
+        : "Usa estrictamente la información y datos contextuales proporcionados.";
 
-    const activeRulesBlock = await this.crmService.getActiveTrainingRulesBlock(resolvedTenantSlug);
+    const activeRulesBlock =
+      await this.crmService.getActiveTrainingRulesBlock(resolvedTenantSlug);
     const defaultProvider = this.llmGateway.getDefaultProvider();
     const defaultModel = this.llmGateway.getDefaultModel(defaultProvider);
-    const ragInfo = await this.openAiRag.getActiveVectorStoreInfo(resolvedTenantSlug);
+    const ragInfo =
+      await this.openAiRag.getActiveVectorStoreInfo(resolvedTenantSlug);
     const useRagFirst =
-      defaultProvider === 'openai' &&
+      defaultProvider === "openai" &&
       Boolean(ragInfo.vectorStoreId) &&
       ragInfo.readyDocumentsCount > 0;
-    const todayEcuador = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Guayaquil',
+    const todayEcuador = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Guayaquil",
     }).format(new Date());
 
-    const systemPrompt = `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador}\nTONO: ${tenantConfig.tenant.tone}\n\nMANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS (OBLIGATORIO EN CADA RESPUESTA):\n${tenantConfig.tenant.globalRules}\n\n${useRagFirst ? 'Usa file_search (RAG Vector Store) para consultar únicamente datos de productos, promociones, precios y condiciones de la conversación.' : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`}${activeRulesBlock}`;
+    const systemPrompt = `Eres ${tenantConfig.tenant.agentName}, ${tenantConfig.tenant.agentRole} de la empresa "${tenantConfig.tenant.name}" (tenant: ${resolvedTenantSlug}).\nFECHA ACTUAL (Ecuador): ${todayEcuador}\nTONO: ${tenantConfig.tenant.tone}\n\nMANUAL DE COMPORTAMIENTO GLOBAL Y POLÍTICAS (OBLIGATORIO EN CADA RESPUESTA):\n${tenantConfig.tenant.globalRules}\n\n${useRagFirst ? "Usa file_search (RAG Vector Store) para consultar únicamente datos de productos, promociones, precios y condiciones de la conversación." : `CATÁLOGO / CONOCIMIENTO:\n${allBrochuresContext}`}${activeRulesBlock}`;
 
     const recentHistory = (params.history || []).slice(-12).map((h) => ({
-      role: (h.role === 'fidel' ? 'assistant' : 'user') as 'user' | 'assistant',
+      role: (h.role === "fidel" ? "assistant" : "user") as "user" | "assistant",
       content: h.text,
     }));
 
@@ -1067,17 +1128,22 @@ export class ProcessInboundMessageUseCase {
     });
 
     let savedRule: Record<string, unknown> | null = null;
-    if (out.mode === 'CORRECTION' && out.learnedRule) {
+    if (out.mode === "CORRECTION" && out.learnedRule) {
       try {
-        const created = await this.crmService.createTrainingRule(resolvedTenantSlug, {
-          instruction: out.learnedRule.instruction,
-          category: out.learnedRule.category,
-          sourceFeedback: params.message,
-          createdByName: params.trainerName || 'Entrenador',
-        });
+        const created = await this.crmService.createTrainingRule(
+          resolvedTenantSlug,
+          {
+            instruction: out.learnedRule.instruction,
+            category: out.learnedRule.category,
+            sourceFeedback: params.message,
+            createdByName: params.trainerName || "Entrenador",
+          },
+        );
         savedRule = created.rule as unknown as Record<string, unknown>;
       } catch (err) {
-        this.logger.warn(`No se pudo guardar regla sandbox: ${(err as Error).message}`);
+        this.logger.warn(
+          `No se pudo guardar regla sandbox: ${(err as Error).message}`,
+        );
       }
     }
 
