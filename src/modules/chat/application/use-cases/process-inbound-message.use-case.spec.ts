@@ -600,4 +600,64 @@ describe('ProcessInboundMessageUseCase & LlmGatewayAdapter onboarding/timing rul
 
     expect(sentPrompts[0]).toContain('Agentes de IA para empresas (Shopy, Alfred y Fidel)');
   });
+
+  it('blocks hallucinated URLs (e.g. bit.ly) while preserving official Drive URLs and prompt-authorized URLs', async () => {
+    const sentPrompts: string[] = [];
+    jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      sentPrompts.push(body.messages?.[0]?.content || '');
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  respuesta_chat:
+                    'Revisa AWS en https://bit.ly/AWS-Solutions-Architect-CM, el real en https://drive.google.com/file/d/1godC01fw8ztyh0550ZgwwAyYgSKYnRp6/view?usp=sharing y el custom en https://clearminds.ec/promo-oficial.',
+                  linea_detectada: 'aws_certifications',
+                  intencion: 'MEDIO',
+                  extraccion: [],
+                  siguiente_accion: 'Enviar temario',
+                  fuera_de_alcance: false,
+                  motivo_escalamiento: null,
+                  mcp_tool_calls: [],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        }),
+      } as unknown as Response;
+    });
+
+    const configService = {
+      get: jest.fn((key: string) => (key === 'OPENAI_API_KEY' ? 'test-key' : '')),
+    } as unknown as ConfigService<EnvironmentVariables, true>;
+    const adapter = new LlmGatewayAdapter(configService);
+
+    const out = await adapter.generateCommercialTurn({
+      provider: 'openai',
+      model: 'gpt-4.1-mini',
+      systemPrompt: 'SYSTEM_BASE enlace autorizado: https://clearminds.ec/promo-oficial',
+      activeProductKey: 'aws_certifications',
+      requiredFields: ['Nombre del interesado'],
+      incrementalSummary: '',
+      isFirstInteraction: false,
+      hoursSinceLastMessage: 0.1,
+      isPureGreetingWithoutContext: false,
+      recentHistory: [],
+      userMessage: 'Tienes los pensum de cada uno',
+    });
+
+    expect(sentPrompts[0]).toContain('ADVERTENCIA SIN RAG');
+    expect(out.replyText).not.toContain('bit.ly');
+    expect(out.replyText).toContain('(enlace disponible con un asesor)');
+    expect(out.replyText).toContain(
+      'https://drive.google.com/file/d/1godC01fw8ztyh0550ZgwwAyYgSKYnRp6/view?usp=sharing',
+    );
+    expect(out.replyText).toContain('https://clearminds.ec/promo-oficial');
+  });
 });
